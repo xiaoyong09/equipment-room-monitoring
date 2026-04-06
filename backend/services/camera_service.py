@@ -229,6 +229,19 @@ class CameraService:
         """获取正在分析的摄像头ID列表"""
         return list(self._processors.keys())
     
+    @staticmethod
+    def _build_roi_alarm_payload(camera_id: str, roi_result: Dict) -> Dict:
+        return {
+            "camera_id": camera_id,
+            "roi_id": roi_result.get("roi_id"),
+            "roi_name": roi_result.get("roi_name"),
+            "roi_type": roi_result.get("roi_type"),
+            "value": roi_result.get("value"),
+            "threshold_min": roi_result.get("threshold_min"),
+            "threshold_max": roi_result.get("threshold_max"),
+            "severity": roi_result.get("severity"),
+        }
+
     def shutdown(self):
         """关闭服务"""
         for camera_id in list(self._processors.keys()):
