@@ -37,7 +37,7 @@ from backend.core.security import (
 from backend.services.sensor_service import SensorService
 from backend.services.voice_service import VoiceService
 from backend.models.config import SystemConfig
-from backend.models.camera import CameraROI, CameraType
+from backend.models.camera import CameraIndicator, CameraMeter, CameraROI, CameraType
 from backend.models.sensor import SensorType
 
 
@@ -424,6 +424,7 @@ async def update_camera_indicators(camera_id: str, indicators: list = Body(...))
         raise HTTPException(status_code=400, detail="鏃犳晥鐨勫弬鏁?")
 
     updated_rois = [r for r in camera.rois if r.type != "indicator"]
+    updated_indicators = []
     for item in indicators:
         if not isinstance(item, dict):
             continue
@@ -437,8 +438,26 @@ async def update_camera_indicators(camera_id: str, indicators: list = Body(...))
             height=int(item.get("height", 0)),
             enabled=bool(item.get("enabled", True)),
         ))
+        updated_indicators.append(CameraIndicator(
+            id=item.get("id", ""),
+            name=item.get("name", ""),
+            x=int(item.get("x", 0)),
+            y=int(item.get("y", 0)),
+            width=int(item.get("width", 0)),
+            height=int(item.get("height", 0)),
+            enabled=bool(item.get("enabled", True)),
+            hsv_lower=item.get("hsv_lower", [0, 0, 0]),
+            hsv_upper=item.get("hsv_upper", [179, 255, 255]),
+            brightness_min=float(item.get("brightness_min", 0.0)),
+            blink_enabled=bool(item.get("blink_enabled", False)),
+            blink_min_hz=float(item.get("blink_min_hz", 0.0)),
+            blink_max_hz=float(item.get("blink_max_hz", 0.0)),
+            threshold_min=item.get("threshold_min"),
+            threshold_max=item.get("threshold_max"),
+        ))
 
     camera.rois = updated_rois
+    camera.indicators = updated_indicators
     camera_service.update_camera(camera)
     return {"updated": len(indicators)}
 
@@ -454,6 +473,7 @@ async def update_camera_meters(camera_id: str, meters: list = Body(...)):
         raise HTTPException(status_code=400, detail="鏃犳晥鐨勫弬鏁?")
 
     updated_rois = [r for r in camera.rois if r.type != "meter"]
+    updated_meters = []
     for item in meters:
         if not isinstance(item, dict):
             continue
@@ -467,8 +487,23 @@ async def update_camera_meters(camera_id: str, meters: list = Body(...)):
             height=int(item.get("height", 0)),
             enabled=bool(item.get("enabled", True)),
         ))
+        updated_meters.append(CameraMeter(
+            id=item.get("id", ""),
+            name=item.get("name", ""),
+            x=int(item.get("x", 0)),
+            y=int(item.get("y", 0)),
+            width=int(item.get("width", 0)),
+            height=int(item.get("height", 0)),
+            meter_type=item.get("meter_type", "analog"),
+            enabled=bool(item.get("enabled", True)),
+            scale_min=float(item.get("scale_min", 0.0)),
+            scale_max=float(item.get("scale_max", 100.0)),
+            threshold_min=item.get("threshold_min"),
+            threshold_max=item.get("threshold_max"),
+        ))
 
     camera.rois = updated_rois
+    camera.meters = updated_meters
     camera_service.update_camera(camera)
     return {"updated": len(meters)}
 
