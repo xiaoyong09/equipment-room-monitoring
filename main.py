@@ -67,12 +67,6 @@ def get_runtime_config() -> SystemConfig:
     return config or load_runtime_config(get_config_path())
 
 
-def is_indicator_meter_config_path(path: str) -> bool:
-    return path.startswith("/api/cameras/") and (
-        path.endswith("/indicators") or path.endswith("/meters")
-    )
-
-
 def build_alarm_event(event_type: str, alarm) -> dict:
     return {
         "type": f"alarm_{event_type}",
@@ -171,7 +165,6 @@ async def enforce_access_control(request: Request, call_next):
         runtime_config.auth_enabled
         and request.method != "OPTIONS"
         and is_protected_http_path(request.url.path)
-        and not is_indicator_meter_config_path(request.url.path)
     ):
         username = get_authenticated_username(
             request.cookies.get(SESSION_COOKIE_NAME, ""),
