@@ -72,6 +72,7 @@ class DetectionResult:
     camera_id: str
     frame_time: datetime
     detections: List[Dict] = field(default_factory=list)
+    roi_results: List[Dict] = field(default_factory=list)
     motion_detected: bool = False
     motion_level: float = 0.0
     processing_time: float = 0.0
@@ -169,6 +170,7 @@ class VideoProcessor:
         self._last_motion_time = 0
         self._last_analyze_time = 0
         self._in_motion_mode = False
+        self._latest_roi_results: List[Dict] = []
 
     def load_model(self, model_path: str = "yolov8n.pt"):
         """加载AI模型"""
@@ -259,6 +261,78 @@ class VideoProcessor:
             return maximum
         return None
 
+    def _normalize_optional_float(self, value: Optional[float]) -> Optional[float]:
+        if value is None:
+            return None
+        return float(value)
+
+    def _classify_roi_severity(self, is_abnormal: bool) -> str:
+        return "warning" if is_abnormal else "normal"
+
+    def _classify_meter_severity(self, value: float, minimum: Optional[float], maximum: Optional[float]) -> str:
+        if minimum is None and maximum is None:
+            return "normal"
+
+        if minimum is not None and value < minimum:
+            distance = minimum - value
+        elif maximum is not None and value > maximum:
+            distance = value - maximum
+        else:
+            return "normal"
+
+        span = None
+        if minimum is not None and maximum is not None and maximum > minimum:
+            span = maximum - minimum
+        elif minimum is not None:
+            span = abs(minimum) if minimum != 0 else 1.0
+        elif maximum is not None:
+            span = abs(maximum) if maximum != 0 else 1.0
+
+        ratio = distance / max(float(span or 1.0), 1e-6)
+        if ratio <= 0.1:
+            return "warning"
+        if ratio <= 0.25:
+            return "error"
+        return "critical"
+
+    def _build_indicator_roi_result(self, indicator: Dict, value: float, state: str) -> Dict:
+        threshold_min = self._normalize_optional_float(indicator.get('threshold_min'))
+        threshold_max = self._normalize_optional_float(indicator.get('threshold_max'))
+        is_abnormal = self._threshold_violation(value, threshold_min, threshold_max) is not None
+        return {
+            'roi_id': indicator.get('id'),
+            'roi_name': indicator.get('name') or indicator.get('id'),
+            'roi_type': 'indicator',
+            'value': float(value),
+            'threshold_min': threshold_min,
+            'threshold_max': threshold_max,
+            'is_abnormal': is_abnormal,
+            'severity': self._classify_roi_severity(is_abnormal),
+            'state': state,
+        }
+
+    def _build_meter_roi_result(self, meter: Dict, value: float) -> Dict:
+        threshold_min = self._normalize_optional_float(meter.get('threshold_min'))
+        threshold_max = self._normalize_optional_float(meter.get('threshold_max'))
+        value = float(value)
+        is_abnormal = self._threshold_violation(value, threshold_min, threshold_max) is not None
+        state = 'normal'
+        if threshold_min is not None and value < threshold_min:
+            state = 'low'
+        elif threshold_max is not None and value > threshold_max:
+            state = 'high'
+        return {
+            'roi_id': meter.get('id'),
+            'roi_name': meter.get('name') or meter.get('id'),
+            'roi_type': 'meter',
+            'value': value,
+            'threshold_min': threshold_min,
+            'threshold_max': threshold_max,
+            'is_abnormal': is_abnormal,
+            'severity': self._classify_meter_severity(value, threshold_min, threshold_max),
+            'state': state,
+        }
+
     def _evaluate_indicator_meter(self, frame: np.ndarray) -> List[Dict]:
         results: List[Dict] = []
 
@@ -273,17 +347,7 @@ class VideoProcessor:
                 ratio_threshold=0.01,
             )
             value = 1.0 if state == "on" else 0.0
-            threshold = self._threshold_violation(value, indicator.get('threshold_min'), indicator.get('threshold_max'))
-            if threshold is None:
-                continue
-            results.append({
-                'label': 'indicator',
-                'confidence': 1.0,
-                'roi_id': indicator.get('id'),
-                'value': value,
-                'threshold': threshold,
-                'state': state,
-            })
+            results.append(self._build_indicator_roi_result(indicator, value, state))
 
         for meter in self.config.meters:
             roi_frame = self._crop_roi(frame, meter)
@@ -292,16 +356,7 @@ class VideoProcessor:
             value = detect_meter_value_stub(roi_frame, meter.get('meter_type', 'analog'), meter)
             if value is None:
                 continue
-            threshold = self._threshold_violation(value, meter.get('threshold_min'), meter.get('threshold_max'))
-            if threshold is None:
-                continue
-            results.append({
-                'label': 'meter',
-                'confidence': 1.0,
-                'roi_id': meter.get('id'),
-                'value': value,
-                'threshold': threshold,
-            })
+            results.append(self._build_meter_roi_result(meter, value))
 
         return results
 
@@ -379,13 +434,16 @@ class VideoProcessor:
             self._stats['frames_analyzed'] += 1
 
         # 4. 指示灯/仪表阈值检测
-        detections.extend(self._evaluate_indicator_meter(frame))
+        roi_results = self._evaluate_indicator_meter(frame)
+        detections.extend([roi_result for roi_result in roi_results if roi_result.get('is_abnormal')])
         
         # 5. 组装结果
+        self._latest_roi_results = [dict(roi_result) for roi_result in roi_results]
         result = DetectionResult(
             camera_id=self.config.camera_id,
             frame_time=datetime.now(),
             detections=detections,
+            roi_results=roi_results,
             motion_detected=has_motion,
             motion_level=round(motion_level, 4),
             processing_time=round(time.time() - start_time, 4),
@@ -456,6 +514,9 @@ class VideoProcessor:
             'model_loaded': self.model is not None,
         }
 
+    def get_latest_roi_results(self) -> List[Dict]:
+        return [dict(result) for result in self._latest_roi_results]
+
     def update_config(self, **kwargs):
         """更新配置"""
         for key, value in kwargs.items():
@@ -505,7 +566,9 @@ class AIEngine:
             roi_y2=config.get('roi_y2', 0),
             confidence_threshold=config.get('confidence_threshold', 0.6),
             use_sub_stream=config.get('use_sub_stream', True),
-            detect_types=config.get('detect_types', ['fire', 'smoke', 'water', 'intrusion'])
+            detect_types=config.get('detect_types', ['fire', 'smoke', 'water', 'intrusion']),
+            indicators=list(config.get('indicators', [])),
+            meters=list(config.get('meters', []))
         )
         
         # 创建处理器
@@ -513,8 +576,11 @@ class AIEngine:
         
         # 加载模型
         model_path = config.get('model_path', 'yolov8n.pt')
-        if not processor.load_model(model_path):
+        has_roi_workload = bool(proc_config.indicators or proc_config.meters)
+        if not processor.load_model(model_path) and not has_roi_workload:
             return False
+        if not processor.model and has_roi_workload:
+            logger.warning("Proceeding without model for ROI-only processing: %s", camera_id)
 
         if not processor.probe_stream():
             logger.error("Stream probe failed: %s", camera_id)
