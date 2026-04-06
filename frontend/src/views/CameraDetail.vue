@@ -234,8 +234,28 @@ function getDisplayStyle(roi) {
   }
 }
 
-function saveRois() {
-  ElMessage.info('保存功能将在下一步接入')
+function buildRoiPayload(items) {
+  return items.map((roi, index) => ({
+    id: roi.id || `${roiType.value}-${index + 1}`,
+    name: `ROI ${index + 1}`,
+    x: Math.round(roi.x),
+    y: Math.round(roi.y),
+    width: Math.round(roi.width),
+    height: Math.round(roi.height),
+    enabled: true
+  }))
+}
+
+async function saveRois() {
+  try {
+    await Promise.all([
+      cameraApi.updateIndicators(route.params.id, buildRoiPayload(indicatorRois.value)),
+      cameraApi.updateMeters(route.params.id, buildRoiPayload(meterRois.value))
+    ])
+    ElMessage.success('保存成功')
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '保存失败')
+  }
 }
 
 async function loadCamera() {
