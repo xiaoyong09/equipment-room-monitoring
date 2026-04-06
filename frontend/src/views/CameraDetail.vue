@@ -21,7 +21,31 @@
         <div class="chart-container">
           <div class="chart-title">最新快照</div>
           <div class="snapshot-box">
-            <img v-if="snapshotSrc" :src="snapshotSrc" alt="camera snapshot">
+            <div v-if="snapshotSrc" class="snapshot-stage">
+              <img
+                ref="snapshotImage"
+                :src="snapshotSrc"
+                alt="camera snapshot"
+                @load="onSnapshotLoad"
+                @mousedown="onDrawMouseDown"
+                @mousemove="onDrawMouseMove"
+                @mouseup="onDrawMouseUp"
+                @mouseleave="onDrawMouseUp"
+              >
+              <div class="roi-overlay">
+                <div
+                  v-for="(roi, index) in activeRois"
+                  :key="`${roiType}-${index}`"
+                  class="roi-rect"
+                  :style="getDisplayStyle(roi)"
+                ></div>
+                <div
+                  v-if="currentRect"
+                  class="roi-rect roi-rect--active"
+                  :style="getDisplayStyle(currentRect)"
+                ></div>
+              </div>
+            </div>
             <el-empty v-else description="暂无快照，请先启动分析后刷新" />
           </div>
         </div>
@@ -51,13 +75,33 @@
             </el-descriptions-item>
           </el-descriptions>
         </div>
+
+        <div class="chart-container" style="margin-top: 20px;">
+          <div class="chart-title">ROI 标注</div>
+          <div class="roi-toolbar">
+            <el-switch v-model="drawMode" active-text="标注模式" inactive-text="标注关闭" />
+            <el-radio-group v-model="roiType" size="small">
+              <el-radio-button label="indicator">指示灯</el-radio-button>
+              <el-radio-button label="meter">仪表</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div class="roi-list">
+            <div v-if="activeRois.length === 0" class="roi-empty">暂无 ROI</div>
+            <div v-else class="roi-item" v-for="(roi, index) in activeRois" :key="index">
+              <span class="roi-name">ROI {{ index + 1 }}</span>
+              <span class="roi-coord">x:{{ Math.round(roi.x) }} y:{{ Math.round(roi.y) }} w:{{ Math.round(roi.width) }} h:{{ Math.round(roi.height) }}</span>
+              <el-button text type="danger" size="small" @click="removeRoi(index)">删除</el-button>
+            </div>
+          </div>
+          <el-button type="primary" size="small" @click="saveRois">保存</el-button>
+        </div>
       </el-col>
     </el-row>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { cameraApi } from '@/utils/api'
@@ -67,18 +111,18 @@ const camera = ref(null)
 const stats = ref(null)
 const snapshotSrc = ref('')
 const drawMode = ref(false)
+const roiType = ref('indicator')
 const currentRect = ref(null)
 const indicatorRois = ref([])
 const meterRois = ref([])
 const dragStart = ref(null)
+const imageMetrics = ref({ displayWidth: 0, displayHeight: 0, naturalWidth: 0, naturalHeight: 0 })
 
 function toggleDrawMode() {
   drawMode.value = !drawMode.value
 }
 
-function getActiveRois() {
-  return drawMode.value ? indicatorRois.value : meterRois.value
-}
+const activeRois = computed(() => (roiType.value === 'indicator' ? indicatorRois.value : meterRois.value))
 
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max)
@@ -153,7 +197,45 @@ function onDrawMouseUp(event) {
     return
   }
 
-  getActiveRois().push(rect)
+  activeRois.value.push(rect)
+}
+
+function removeRoi(index) {
+  activeRois.value.splice(index, 1)
+}
+
+function onSnapshotLoad(event) {
+  const target = event?.target
+  if (!target) {
+    return
+  }
+
+  const rect = target.getBoundingClientRect()
+  imageMetrics.value = {
+    displayWidth: rect.width,
+    displayHeight: rect.height,
+    naturalWidth: target.naturalWidth,
+    naturalHeight: target.naturalHeight
+  }
+}
+
+function getDisplayStyle(roi) {
+  const metrics = imageMetrics.value
+  if (!metrics.naturalWidth || !metrics.displayWidth) {
+    return {}
+  }
+  const scaleX = metrics.displayWidth / metrics.naturalWidth
+  const scaleY = metrics.displayHeight / metrics.naturalHeight
+  return {
+    left: `${roi.x * scaleX}px`,
+    top: `${roi.y * scaleY}px`,
+    width: `${roi.width * scaleX}px`,
+    height: `${roi.height * scaleY}px`
+  }
+}
+
+function saveRois() {
+  ElMessage.info('保存功能将在下一步接入')
 }
 
 async function loadCamera() {
@@ -253,9 +335,73 @@ onMounted(() => {
   overflow: hidden;
 }
 
+.snapshot-stage {
+  position: relative;
+  width: 100%;
+}
+
 .snapshot-box img {
   width: 100%;
   height: auto;
   object-fit: contain;
+}
+
+.roi-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.roi-rect {
+  position: absolute;
+  border: 2px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+  box-sizing: border-box;
+}
+
+.roi-rect--active {
+  border-style: dashed;
+}
+
+.roi-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.roi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.roi-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.roi-name {
+  font-weight: 600;
+}
+
+.roi-coord {
+  flex: 1;
+  text-align: right;
+}
+
+.roi-empty {
+  font-size: 12px;
+  color: #94a3b8;
 }
 </style>
