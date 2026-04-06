@@ -128,7 +128,37 @@ class CameraService:
             'confidence_threshold': camera.config.confidence_threshold,
             'use_roi': camera.config.use_roi and len(camera.rois) > 0,
             'use_sub_stream': camera.config.use_sub_stream,
-            'detect_types': camera.config.detect_types
+            'detect_types': camera.config.detect_types,
+            'indicators': [
+                {
+                    'id': i.id,
+                    'name': i.name,
+                    'x': i.x,
+                    'y': i.y,
+                    'width': i.width,
+                    'height': i.height,
+                    'hsv_lower': i.hsv_lower,
+                    'hsv_upper': i.hsv_upper,
+                    'brightness_min': i.brightness_min,
+                    'threshold_min': i.threshold_min,
+                    'threshold_max': i.threshold_max,
+                } for i in camera.indicators
+            ],
+            'meters': [
+                {
+                    'id': m.id,
+                    'name': m.name,
+                    'x': m.x,
+                    'y': m.y,
+                    'width': m.width,
+                    'height': m.height,
+                    'meter_type': m.meter_type,
+                    'scale_min': m.scale_min,
+                    'scale_max': m.scale_max,
+                    'threshold_min': m.threshold_min,
+                    'threshold_max': m.threshold_max,
+                } for m in camera.meters
+            ],
         }
         
         # 设置ROI
