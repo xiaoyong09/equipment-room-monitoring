@@ -13,7 +13,9 @@ api.interceptors.response.use(
   response => response.data,
   error => {
     const message = error.response?.data?.detail || error.message || '请求失败'
-    console.error('API Error:', message)
+    if (!error.config?.skipErrorLog) {
+      console.error('API Error:', message)
+    }
     return Promise.reject(error)
   }
 )
@@ -26,8 +28,9 @@ export const cameraApi = {
   delete: (id) => api.delete(`/cameras/${id}`),
   startAnalysis: (id) => api.post(`/cameras/${id}/start`),
   stopAnalysis: (id) => api.post(`/cameras/${id}/stop`),
-  getStats: (id) => api.get(`/cameras/${id}/stats`),
-  getSnapshot: (id) => api.get(`/cameras/${id}/snapshot`),
+  getStats: (id, options = {}) => api.get(`/cameras/${id}/stats`, options),
+  getRoiResults: (id, options = {}) => api.get(`/cameras/${id}/roi-results`, options),
+  getSnapshot: (id, options = {}) => api.get(`/cameras/${id}/snapshot`, options),
   updateIndicators: (id, indicators) => api.post(`/cameras/${id}/indicators`, indicators),
   updateMeters: (id, meters) => api.post(`/cameras/${id}/meters`, meters)
 }

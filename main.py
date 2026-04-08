@@ -8,8 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Body, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 import uvicorn
 
@@ -37,7 +36,7 @@ from backend.core.security import (
 from backend.services.sensor_service import SensorService
 from backend.services.voice_service import VoiceService
 from backend.models.config import SystemConfig
-from backend.models.camera import CameraIndicator, CameraMeter, CameraROI, CameraType
+from backend.models.camera import CameraConfig, CameraIndicator, CameraMeter, CameraROI, CameraType
 from backend.models.sensor import SensorType
 
 
@@ -74,6 +73,88 @@ def build_alarm_event(event_type: str, alarm) -> dict:
     }
 
 
+def build_camera_roi_update_event(camera_id: str, items: List[dict]) -> dict:
+    return {
+        "type": "camera_roi_update",
+        "camera_id": camera_id,
+        "items": items,
+    }
+
+
+def _get_request_host(request: Request) -> str:
+    host = request.headers.get("host", request.url.hostname or "")
+    return host.split(":", 1)[0].strip().lower()
+
+
+def _is_trusted_host(request: Request, runtime_config: SystemConfig) -> bool:
+    trusted_hosts = {
+        str(host).split(":", 1)[0].strip().lower()
+        for host in runtime_config.trusted_hosts
+        if str(host).strip()
+    }
+    if not trusted_hosts:
+        return True
+    return _get_request_host(request) in trusted_hosts
+
+
+def _get_allowed_origin(request: Request, runtime_config: SystemConfig) -> Optional[str]:
+    origin = request.headers.get("origin", "").strip()
+    if not origin:
+        return None
+
+    allowed_origins = [str(item).strip() for item in runtime_config.cors_allowed_origins if str(item).strip()]
+    if not allowed_origins:
+        return None
+    if "*" in allowed_origins:
+        return origin
+    if origin in allowed_origins:
+        return origin
+    return None
+
+
+def _append_vary_header(response: Response, value: str) -> None:
+    existing = response.headers.get("Vary", "")
+    if not existing:
+        response.headers["Vary"] = value
+        return
+
+    vary_values = {item.strip() for item in existing.split(",") if item.strip()}
+    if value not in vary_values:
+        vary_values.add(value)
+        response.headers["Vary"] = ", ".join(sorted(vary_values))
+
+
+def _apply_cors_headers(response: Response, request: Request, runtime_config: SystemConfig) -> None:
+    allowed_origin = _get_allowed_origin(request, runtime_config)
+    if not allowed_origin:
+        return
+
+    response.headers["Access-Control-Allow-Origin"] = allowed_origin
+    response.headers["Access-Control-Allow-Credentials"] = "true"
+    _append_vary_header(response, "Origin")
+
+
+def _build_cors_preflight_response(request: Request, runtime_config: SystemConfig) -> Optional[Response]:
+    origin = request.headers.get("origin")
+    requested_method = request.headers.get("access-control-request-method")
+    if request.method != "OPTIONS" or not origin or not requested_method:
+        return None
+
+    allowed_origin = _get_allowed_origin(request, runtime_config)
+    if not allowed_origin:
+        return JSONResponse(status_code=403, content={"detail": "CORS origin is not allowed."})
+
+    requested_headers = request.headers.get("access-control-request-headers", "")
+    response = Response(status_code=200)
+    response.headers["Access-Control-Allow-Origin"] = allowed_origin
+    response.headers["Access-Control-Allow-Credentials"] = "true"
+    response.headers["Access-Control-Allow-Methods"] = requested_method
+    response.headers["Access-Control-Allow-Headers"] = requested_headers or "*"
+    response.headers["Access-Control-Max-Age"] = "600"
+    _append_vary_header(response, "Origin")
+    return response
+
+
 def register_alarm_event_handlers(alarm_service: AlarmService, loop: asyncio.AbstractEventLoop):
 
     def make_callback(event_type: str):
@@ -90,6 +171,21 @@ def register_alarm_event_handlers(alarm_service: AlarmService, loop: asyncio.Abs
 
     for event_type in ("created", "updated", "resolved", "closed", "ignored"):
         alarm_service.subscribe(event_type, make_callback(event_type))
+
+
+def register_camera_roi_event_handlers(camera_service: CameraService, loop: asyncio.AbstractEventLoop):
+
+    def callback(camera_id: str, items: List[dict]):
+        try:
+            future = asyncio.run_coroutine_threadsafe(
+                manager.broadcast(build_camera_roi_update_event(camera_id, items)),
+                loop
+            )
+            future.add_done_callback(lambda f: f.exception())
+        except Exception:
+            logger.exception("Failed to broadcast ROI update event")
+
+    camera_service.subscribe_roi_updates(callback)
 
 
 @asynccontextmanager
@@ -119,10 +215,14 @@ async def lifespan(app: FastAPI):
         enabled=config.enable_voice and config.tts_enabled,
         volume=config.voice_volume,
     )
+    reconciled_camera_count = camera_service.reconcile_runtime_state()
+    if reconciled_camera_count:
+        logger.info("Reconciled %s stale camera runtime states", reconciled_camera_count)
     
     # 鍚姩鏈嶅姟
     alarm_service.start()
     register_alarm_event_handlers(alarm_service, asyncio.get_running_loop())
+    register_camera_roi_event_handlers(camera_service, asyncio.get_running_loop())
     voice_service.start()
     logger.info("Services initialized")
 
@@ -146,21 +246,21 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# 閰嶇疆CORS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
 # ==================== 绯荤粺API ====================
 
 @app.middleware("http")
 async def enforce_access_control(request: Request, call_next):
     runtime_config = get_runtime_config()
+    if not _is_trusted_host(request, runtime_config):
+        response = JSONResponse(status_code=400, content={"detail": "Untrusted host."})
+        apply_security_headers(response)
+        return response
+
+    preflight_response = _build_cors_preflight_response(request, runtime_config)
+    if preflight_response is not None:
+        apply_security_headers(preflight_response)
+        return preflight_response
+
     if (
         runtime_config.auth_enabled
         and request.method != "OPTIONS"
@@ -171,10 +271,14 @@ async def enforce_access_control(request: Request, call_next):
             runtime_config.session_secret,
         )
         if not username:
-            return build_unauthorized_response()
+            response = build_unauthorized_response()
+            apply_security_headers(response)
+            _apply_cors_headers(response, request, runtime_config)
+            return response
 
     response = await call_next(request)
     apply_security_headers(response)
+    _apply_cors_headers(response, request, runtime_config)
     return response
 
 
@@ -351,6 +455,14 @@ async def update_camera(camera_id: str, camera_data: dict):
         raise HTTPException(status_code=404, detail="鎽勫儚澶翠笉瀛樺湪")
     
     for key, value in camera_data.items():
+        if key == "config" and isinstance(value, dict):
+            current_config = camera.config if isinstance(camera.config, CameraConfig) else CameraConfig()
+            for config_key, config_value in value.items():
+                if hasattr(current_config, config_key):
+                    setattr(current_config, config_key, config_value)
+            camera.config = current_config
+            continue
+
         if hasattr(camera, key):
             setattr(camera, key, value)
     
@@ -400,6 +512,18 @@ async def get_camera_stats(camera_id: str):
     if not stats:
         raise HTTPException(status_code=404, detail="鎽勫儚澶翠笉瀛樺湪鎴栨湭鍚姩鍒嗘瀽")
     return stats
+
+
+@app.get("/api/cameras/{camera_id}/roi-results")
+async def get_camera_roi_results(camera_id: str):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+
+    camera = camera_service.get_camera(camera_id)
+    if not camera:
+        raise HTTPException(status_code=404, detail="鎽勫儚澶翠笉瀛樺湪")
+
+    return {"items": camera_service.get_latest_roi_results(camera_id)}
 
 
 @app.get("/api/cameras/{camera_id}/snapshot")

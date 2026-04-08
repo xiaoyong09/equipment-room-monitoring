@@ -26,6 +26,8 @@ class CameraService:
         self.alarm_service = alarm_service
         self.system_config = system_config or SystemConfig()
         self._processors: Dict[str, VideoProcessor] = {}
+        self._latest_roi_results: Dict[str, List[Dict]] = {}
+        self._roi_update_subscribers: List[Callable[[str, List[Dict]], None]] = []
         self._ai_engine = AIEngine()
     
     def create_camera(
@@ -79,6 +81,7 @@ class CameraService:
     def delete_camera(self, camera_id: str) -> bool:
         """删除摄像头"""
         self.stop_analysis(camera_id)
+        self._latest_roi_results.pop(camera_id, None)
         return self.db.delete_camera(camera_id)
     
     def _alert_callback(self, camera_id: str, detections: List[Dict]):
@@ -89,9 +92,24 @@ class CameraService:
         
         for det in detections:
             at = self._map_alarm_type(det.get('label', ''))
-            
-            alarm = create_ai_alarm(camera_id, camera.name, at, detections)
+            roi_payload = self._build_roi_alarm_payload(camera_id, det) if det.get("roi_id") else None
+            alarm = create_ai_alarm(
+                camera_id,
+                camera.name,
+                at,
+                [dict(det)],
+                roi_payload=roi_payload,
+            )
             self.alarm_service.create_alarm(alarm, cooldown=60)
+
+    def _roi_update_callback(self, camera_id: str, results: List[Dict]):
+        cached_results = [dict(result) for result in results]
+        self._latest_roi_results[camera_id] = cached_results
+        for callback in list(self._roi_update_subscribers):
+            callback(camera_id, [dict(result) for result in cached_results])
+
+    def subscribe_roi_updates(self, callback: Callable[[str, List[Dict]], None]):
+        self._roi_update_subscribers.append(callback)
 
     def _map_alarm_type(self, label: str) -> AType:
         """AI妫€娴嬫爣绛惧埌鎶ヨ绫诲瀷鏄犲皠"""
@@ -125,10 +143,23 @@ class CameraService:
             'model_path': self.system_config.model_path,
             'analyze_interval': camera.config.analyze_interval,
             'fast_interval': camera.config.fast_interval,
+            'motion_trigger_interval': camera.config.fast_interval,
             'confidence_threshold': camera.config.confidence_threshold,
+            'motion_threshold': camera.config.motion_threshold,
             'use_roi': camera.config.use_roi and len(camera.rois) > 0,
             'use_sub_stream': camera.config.use_sub_stream,
             'detect_types': camera.config.detect_types,
+            'critical_mode': getattr(camera.config, 'critical_mode', False),
+            'target_alarm_latency_seconds': getattr(camera.config, 'target_alarm_latency_seconds', 3.0),
+            'water_confirmation_frames': getattr(camera.config, 'water_confirmation_frames', 2),
+            'intrusion_confirmation_frames': getattr(camera.config, 'intrusion_confirmation_frames', 2),
+            'indicator_confirmation_frames': getattr(camera.config, 'indicator_confirmation_frames', 3),
+            'meter_confirmation_frames': getattr(camera.config, 'meter_confirmation_frames', 3),
+            'recovery_confirmation_frames': getattr(camera.config, 'recovery_confirmation_frames', 2),
+            'enable_roi_diagnostics': getattr(camera.config, 'enable_roi_diagnostics', False),
+            'roi_dark_threshold': getattr(camera.config, 'roi_dark_threshold', 10.0),
+            'roi_bright_threshold': getattr(camera.config, 'roi_bright_threshold', 245.0),
+            'roi_blur_threshold': getattr(camera.config, 'roi_blur_threshold', 0.0),
             'indicators': [
                 {
                     'id': i.id,
@@ -170,26 +201,35 @@ class CameraService:
             config['roi_y2'] = detection_roi.y + detection_roi.height
         
         # 添加到AI引擎
-        started = self._ai_engine.add_camera(
-            camera_id=camera_id,
-            stream_url=stream_url,
-            config=config,
-            alert_callback=self._alert_callback
-        )
+        try:
+            started = self._ai_engine.add_camera(
+                camera_id=camera_id,
+                stream_url=stream_url,
+                config=config,
+                alert_callback=self._alert_callback,
+                roi_update_callback=self._roi_update_callback,
+            )
+        except TypeError:
+            started = self._ai_engine.add_camera(
+                camera_id=camera_id,
+                stream_url=stream_url,
+                config=config,
+                alert_callback=self._alert_callback,
+            )
         if not started:
             camera.update_status(CameraStatus.ERROR)
-            self.db.save_camera(camera)
+            self.db.update_camera_status(camera.id, CameraStatus.ERROR)
             return False
         
         processor = self._ai_engine.get_processor(camera_id)
         if not processor:
             camera.update_status(CameraStatus.ERROR)
-            self.db.save_camera(camera)
+            self.db.update_camera_status(camera.id, CameraStatus.ERROR)
             return False
 
         self._processors[camera_id] = processor
         camera.update_status(CameraStatus.ANALYZING)
-        self.db.save_camera(camera)
+        self.db.update_camera_status(camera.id, CameraStatus.ANALYZING)
         
         return True
     
@@ -198,7 +238,7 @@ class CameraService:
         camera = self.db.get_camera(camera_id)
         if camera:
             camera.update_status(CameraStatus.ONLINE)
-            self.db.save_camera(camera)
+            self.db.update_camera_status(camera.id, CameraStatus.ONLINE)
         
         self._ai_engine.remove_camera(camera_id)
         self._processors.pop(camera_id, None)
@@ -209,6 +249,20 @@ class CameraService:
         """重启分析"""
         self.stop_analysis(camera_id)
         return self.start_analysis(camera_id)
+
+    def reconcile_runtime_state(self) -> int:
+        """Normalize persisted camera runtime state for a fresh process."""
+        reconciled = 0
+        for camera in self.db.get_all_cameras(enabled_only=False):
+            if camera.status != CameraStatus.ANALYZING:
+                continue
+            if camera.id in self._processors:
+                continue
+
+            self.db.update_camera_status(camera.id, CameraStatus.ONLINE)
+            self._latest_roi_results.pop(camera.id, None)
+            reconciled += 1
+        return reconciled
     
     def get_stats(self, camera_id: str) -> Optional[Dict]:
         """获取摄像头统计"""
@@ -217,6 +271,18 @@ class CameraService:
             return processor.get_stats()
         return None
     
+    def get_latest_roi_results(self, camera_id: str) -> List[Dict]:
+        """获取摄像头最新ROI结果"""
+        processor = self._processors.get(camera_id)
+        if processor and hasattr(processor, "get_latest_roi_results"):
+            latest_results = processor.get_latest_roi_results() or []
+            cached_results = [dict(result) for result in latest_results]
+            self._latest_roi_results[camera_id] = cached_results
+            return [dict(result) for result in cached_results]
+
+        cached_results = self._latest_roi_results.get(camera_id, [])
+        return [dict(result) for result in cached_results]
+
     def get_all_stats(self) -> Dict[str, Dict]:
         """获取所有摄像头统计"""
         return self._ai_engine.get_all_stats()
@@ -236,9 +302,11 @@ class CameraService:
             "roi_id": roi_result.get("roi_id"),
             "roi_name": roi_result.get("roi_name"),
             "roi_type": roi_result.get("roi_type"),
-            "value": roi_result.get("value"),
-            "threshold_min": roi_result.get("threshold_min"),
-            "threshold_max": roi_result.get("threshold_max"),
+            "current_value": roi_result.get("value"),
+            "threshold": {
+                "min": roi_result.get("threshold_min"),
+                "max": roi_result.get("threshold_max"),
+            },
             "severity": roi_result.get("severity"),
         }
 

@@ -1,4 +1,5 @@
-﻿import sys
+import sqlite3
+import sys
 from pathlib import Path
 
 repo_root = Path(__file__).resolve().parents[1]
@@ -18,6 +19,52 @@ def test_database_persists_indicator_meter(tmp_path):
     db.save_camera(cam)
 
     loaded = db.get_camera("1")
+    assert loaded is not None
+    assert loaded.indicators[0].name == "L1"
+    assert loaded.meters[0].meter_type == "analog"
+
+
+def test_database_migrates_legacy_camera_table_for_indicator_meter_fields(tmp_path):
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """
+        CREATE TABLE cameras (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            ip TEXT DEFAULT '',
+            port INTEGER DEFAULT 554,
+            camera_type TEXT DEFAULT 'hikvision',
+            username TEXT DEFAULT 'admin',
+            password TEXT DEFAULT '',
+            rtsp_url TEXT DEFAULT '',
+            rtsp_main TEXT DEFAULT '',
+            rtsp_sub TEXT DEFAULT '',
+            location TEXT DEFAULT '',
+            room TEXT DEFAULT '',
+            floor TEXT DEFAULT '',
+            status TEXT DEFAULT 'offline',
+            is_enabled INTEGER DEFAULT 1,
+            manufacturer TEXT DEFAULT '',
+            model TEXT DEFAULT '',
+            config TEXT DEFAULT '{}',
+            rois TEXT DEFAULT '[]',
+            created_at TEXT,
+            updated_at TEXT
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    db = DatabaseService(str(db_path))
+    cam = Camera(id="legacy-1", name="legacy", ip="1.1.1.1")
+    cam.indicators = [CameraIndicator(id="i1", name="L1", x=1, y=2, width=3, height=4)]
+    cam.meters = [CameraMeter(id="m1", name="M1", x=5, y=6, width=7, height=8, meter_type="analog")]
+
+    db.save_camera(cam)
+
+    loaded = db.get_camera("legacy-1")
     assert loaded is not None
     assert loaded.indicators[0].name == "L1"
     assert loaded.meters[0].meter_type == "analog"

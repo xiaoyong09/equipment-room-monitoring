@@ -74,6 +74,7 @@ class DatabaseService:
                     updated_at TEXT
                 )
             """)
+            self._ensure_camera_table_columns(cursor)
             
             # 传感器表
             cursor.execute("""
@@ -164,6 +165,19 @@ class DatabaseService:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_alarms_source ON alarms(source_id)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_alarms_occurred ON alarms(occurred_at)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_sensor_data ON sensor_data_history(sensor_id, timestamp)")
+
+    def _ensure_camera_table_columns(self, cursor: sqlite3.Cursor) -> None:
+        cursor.execute("PRAGMA table_info(cameras)")
+        existing_columns = {row[1] for row in cursor.fetchall()}
+        required_columns = {
+            "indicators": "TEXT DEFAULT '[]'",
+            "meters": "TEXT DEFAULT '[]'",
+        }
+
+        for column_name, column_definition in required_columns.items():
+            if column_name in existing_columns:
+                continue
+            cursor.execute(f"ALTER TABLE cameras ADD COLUMN {column_name} {column_definition}")
     
     # ==================== 摄像头操作 ====================
     
