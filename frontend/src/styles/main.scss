@@ -1,0 +1,138 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Arial, sans-serif;
+}
+
+.page-container {
+  .page-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+    
+    .page-title {
+      font-size: 20px;
+      font-weight: 600;
+      color: #303133;
+    }
+  }
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 20px;
+}
+
+.stat-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 20px;
+  display: flex;
+  align-items: center;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.04);
+  
+  .stat-icon {
+    width: 60px;
+    height: 60px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+    margin-right: 16px;
+    
+    &.blue {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: #fff;
+    }
+    
+    &.green {
+      background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%);
+      color: #fff;
+    }
+    
+    &.red {
+      background: linear-gradient(135deg, #eb3349 0%, #f45c43 100%);
+      color: #fff;
+    }
+    
+    &.orange {
+      background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+      color: #fff;
+    }
+  }
+  
+  .stat-info {
+    .stat-value {
+      font-size: 28px;
+      font-weight: 600;
+      color: #303133;
+    }
+    
+    .stat-label {
+      font-size: 14px;
+      color: #909399;
+      margin-top: 4px;
+    }
+  }
+}
+
+.chart-container {
+  background: #fff;
+  border-radius: 8px;
+  padding: 20px;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.04);
+  
+  .chart-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: #303133;
+    margin-bottom: 15px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #ebeef5;
+  }
+}
+
+.table-container {
+  background: #fff;
+  border-radius: 8px;
+  padding: 20px;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.04);
+}
+
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  
+  &.online {
+    background: #67c23a;
+    box-shadow: 0 0 4px #67c23a;
+  }
+  
+  &.offline {
+    background: #909399;
+  }
+  
+  &.error {
+    background: #f56c6c;
+    box-shadow: 0 0 4px #f56c6c;
+  }
+}
+
+.alarm-tag {
+  &.fire { background: #fef0f0; color: #f56c6c; border-color: #fde2e2; }
+  &.smoke { background: #fdf6ec; color: #e6a23c; border-color: #faecd8; }
+  &.water_leak { background: #ecf5ff; color: #409eff; border-color: #d9ecff; }
+  &.intrusion { background: #f0f9eb; color: #67c23a; border-color: #e1f3d8; }
+  &.temperature { background: #fef0f0; color: #f56c6c; border-color: #fde2e2; }
+  &.humidity { background: #ecf5ff; color: #409eff; border-color: #d9ecff; }
+}

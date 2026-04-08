@@ -1,0 +1,125 @@
+"""
+System configuration model.
+"""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+import json
+from pathlib import Path
+from typing import Any, Dict, List
+
+
+def _parse_datetime(value: Any, fallback: datetime) -> datetime:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            return fallback
+    return fallback
+
+
+@dataclass
+class SystemConfig:
+    """Application runtime configuration."""
+
+    host: str = "0.0.0.0"
+    port: int = 8000
+    debug: bool = False
+
+    db_path: str = "./data/monitor.db"
+
+    model_path: str = "./assets/models/yolov8n.pt"
+    use_gpu: bool = True
+    analyze_interval: float = 5.0
+
+    enable_voice: bool = True
+    enable_push: bool = True
+    alarm_cooldown: int = 60
+
+    tts_enabled: bool = False
+    voice_volume: float = 0.8
+
+    push_webhook: str = ""
+
+    log_level: str = "INFO"
+    log_path: str = "./logs"
+    log_max_mb: int = 10
+    log_backup_count: int = 10
+
+    backup_path: str = "./backups"
+
+    auth_enabled: bool = False
+    auth_username: str = "admin"
+    auth_password_hash: str = ""
+    session_secret: str = "change-this-session-secret-before-delivery"
+    session_ttl_minutes: int = 480
+    cors_allowed_origins: List[str] = field(default_factory=list)
+    trusted_hosts: List[str] = field(default_factory=list)
+
+    created_at: datetime = field(default_factory=datetime.now)
+    updated_at: datetime = field(default_factory=datetime.now)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "host": self.host,
+            "port": self.port,
+            "debug": self.debug,
+            "db_path": self.db_path,
+            "model_path": self.model_path,
+            "use_gpu": self.use_gpu,
+            "analyze_interval": self.analyze_interval,
+            "enable_voice": self.enable_voice,
+            "enable_push": self.enable_push,
+            "alarm_cooldown": self.alarm_cooldown,
+            "tts_enabled": self.tts_enabled,
+            "voice_volume": self.voice_volume,
+            "push_webhook": self.push_webhook,
+            "log_level": self.log_level,
+            "log_path": self.log_path,
+            "log_max_mb": self.log_max_mb,
+            "log_backup_count": self.log_backup_count,
+            "backup_path": self.backup_path,
+            "auth_enabled": self.auth_enabled,
+            "auth_username": self.auth_username,
+            "auth_password_hash": self.auth_password_hash,
+            "session_secret": self.session_secret,
+            "session_ttl_minutes": self.session_ttl_minutes,
+            "cors_allowed_origins": list(self.cors_allowed_origins),
+            "trusted_hosts": list(self.trusted_hosts),
+            "created_at": self.created_at.isoformat(),
+            "updated_at": self.updated_at.isoformat(),
+        }
+
+    def to_json(self) -> str:
+        return json.dumps(self.to_dict(), indent=2, ensure_ascii=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "SystemConfig":
+        normalized = dict(data)
+        now = datetime.now()
+        normalized["created_at"] = _parse_datetime(normalized.get("created_at"), now)
+        normalized["updated_at"] = _parse_datetime(normalized.get("updated_at"), now)
+        normalized["cors_allowed_origins"] = list(normalized.get("cors_allowed_origins") or [])
+        normalized["trusted_hosts"] = list(normalized.get("trusted_hosts") or [])
+        allowed_fields = set(cls.__dataclass_fields__.keys())
+        filtered = {key: value for key, value in normalized.items() if key in allowed_fields}
+        return cls(**filtered)
+
+    @classmethod
+    def from_json(cls, json_str: str) -> "SystemConfig":
+        return cls.from_dict(json.loads(json_str))
+
+    def save(self, filepath: str):
+        path = Path(filepath)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.updated_at = datetime.now()
+        path.write_text(self.to_json(), encoding="utf-8")
+
+    @classmethod
+    def load(cls, filepath: str) -> "SystemConfig":
+        path = Path(filepath)
+        if not path.exists():
+            return cls()
+        return cls.from_json(path.read_text(encoding="utf-8-sig"))
