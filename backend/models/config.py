@@ -38,6 +38,10 @@ class SystemConfig:
     db_path: str = "./data/monitor.db"
 
     model_path: str = "./assets/models/yolov8n.pt"
+    visual_model_name: str = ""
+    visual_model_path: str = ""
+    visual_model_labels: List[str] = field(default_factory=list)
+    visual_model_metrics_path: str = ""
     use_gpu: bool = True
     analyze_interval: float = 5.0
 
@@ -92,6 +96,10 @@ class SystemConfig:
             "debug": self.debug,
             "db_path": self.db_path,
             "model_path": self.model_path,
+            "visual_model_name": self.visual_model_name,
+            "visual_model_path": self.visual_model_path,
+            "visual_model_labels": list(self.visual_model_labels),
+            "visual_model_metrics_path": self.visual_model_metrics_path,
             "use_gpu": self.use_gpu,
             "analyze_interval": self.analyze_interval,
             "enable_voice": self.enable_voice,
@@ -145,6 +153,7 @@ class SystemConfig:
         normalized["cors_allowed_origins"] = list(normalized.get("cors_allowed_origins") or [])
         normalized["trusted_hosts"] = list(normalized.get("trusted_hosts") or [])
         normalized["alarm_note_templates"] = [dict(item) for item in (normalized.get("alarm_note_templates") or DEFAULT_ALARM_NOTE_TEMPLATES)]
+        normalized["visual_model_labels"] = list(normalized.get("visual_model_labels") or [])
         allowed_fields = set(cls.__dataclass_fields__.keys())
         filtered = {key: value for key, value in normalized.items() if key in allowed_fields}
         return cls(**filtered)

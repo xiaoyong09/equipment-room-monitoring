@@ -184,6 +184,7 @@ def resolve_runtime_paths(
         "frontend_entrypoint": get_frontend_entrypoint(),
         "frontend_manifest": get_frontend_build_manifest_path(),
         "frontend_source": get_frontend_source_path(config_path),
+        "visual_model_file": _resolve_from_root(deployment_root, runtime_config.visual_model_path) if str(getattr(runtime_config, "visual_model_path", "")).strip() else None,
     }
 
 
@@ -228,6 +229,9 @@ def collect_delivery_readiness(
         "frontend_source_path": str(paths["frontend_source"]),
         "frontend_manifest_path": str(paths["frontend_manifest"]),
         "frontend_build_current": frontend_build_current,
+        "visual_model_path": str(paths["visual_model_file"]) if paths["visual_model_file"] else "",
+        "visual_model_configured": bool(paths["visual_model_file"]),
+        "visual_model_exists": bool(paths["visual_model_file"] and paths["visual_model_file"].exists()),
         "log_path": str(paths["log_dir"]),
         "log_path_writable": _is_directory_writable(paths["log_dir"]),
         "backup_path": str(paths["backup_dir"]),
@@ -249,6 +253,8 @@ def collect_delivery_readiness(
         issues.append({"check": "frontend_built", "message": "Frontend build output is missing."})
     if checks["frontend_built"] and not checks["frontend_build_current"]:
         issues.append({"check": "frontend_build_current", "message": frontend_build_issue or "Frontend build output is stale."})
+    if checks["visual_model_configured"] and not checks["visual_model_exists"]:
+        issues.append({"check": "visual_model_exists", "message": "Configured visual model file is missing."})
     if not checks["log_path_writable"]:
         issues.append({"check": "log_path_writable", "message": "Log directory is not writable."})
     if not checks["backup_path_writable"]:
