@@ -1,34 +1,45 @@
-"""
-视频处理器 - 实现降帧策略和AI推理
-"""
+"""Video processing and camera AI orchestration."""
 
-import cv2
+from __future__ import annotations
+
+import base64
 import logging
+import pickle
+import queue
 import threading
 import time
-import queue
-import numpy as np
-from pathlib import Path
-from typing import Dict, List, Optional, Callable, Tuple
 from dataclasses import dataclass, field
 from datetime import datetime
-import base64
-import io
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
 
+import cv2
+import numpy as np
+
+from ..models.camera import DEFAULT_CAMERA_DETECT_TYPES, normalize_detect_types, normalize_visual_label
 from .indicator_detector import detect_indicator_state
 from .meter_detector import detect_meter_value_stub
 
 try:
     from ultralytics import YOLO
+
     YOLO_AVAILABLE = True
 except ImportError:
     YOLO_AVAILABLE = False
+    YOLO = None
+
+try:
+    import torch
+except ImportError:
+    torch = None
 
 try:
     import onnxruntime as ort
+
     ONNX_AVAILABLE = True
 except ImportError:
     ONNX_AVAILABLE = False
+    ort = None
 
 
 logger = logging.getLogger(__name__)
@@ -36,42 +47,53 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class ProcessorConfig:
-    """视频处理器配置"""
+    """Video processing configuration."""
+
     camera_id: str = ""
     stream_url: str = ""
-    
-    # 分析频率策略
-    analyze_interval: float = 5.0          # 常规分析间隔（秒）
-    fast_interval: float = 1.0            # 快速分析间隔（秒）
-    motion_trigger_interval: float = 0.5   # 动检触发时的分析间隔（秒）
-    
-    # ROI配置
+
+    analyze_interval: float = 5.0
+    fast_interval: float = 1.0
+    motion_trigger_interval: float = 0.5
+
     roi_x1: int = 0
     roi_y1: int = 0
     roi_x2: int = 0
     roi_y2: int = 0
     use_roi: bool = False
-    
-    # 检测阈值
+
     confidence_threshold: float = 0.6
     motion_threshold: float = 0.1
-    
-    # 码流选择
-    use_sub_stream: bool = True            # 使用子码流进行分析
-    
-    # 检测类型
-    detect_types: List[str] = field(default_factory=lambda: ['fire', 'smoke', 'water', 'intrusion'])
-    # 指示灯与仪表配置
+    use_sub_stream: bool = True
+    use_gpu: bool = True
+    detect_types: List[str] = field(default_factory=lambda: list(DEFAULT_CAMERA_DETECT_TYPES))
     indicators: List[Dict] = field(default_factory=list)
     meters: List[Dict] = field(default_factory=list)
+
+    critical_mode: bool = False
+    target_alarm_latency_seconds: float = 3.0
+    water_confirmation_frames: int = 2
+    intrusion_confirmation_frames: int = 2
+    indicator_confirmation_frames: int = 3
+    meter_confirmation_frames: int = 3
+    recovery_confirmation_frames: int = 2
+    enable_roi_diagnostics: bool = False
+    roi_dark_threshold: float = 10.0
+    roi_bright_threshold: float = 245.0
+    roi_blur_threshold: float = 0.0
+
+    def __post_init__(self):
+        self.detect_types = normalize_detect_types(self.detect_types)
 
 
 @dataclass
 class DetectionResult:
-    """检测结果"""
+    """Detection output for a single processed frame."""
+
     camera_id: str
     frame_time: datetime
     detections: List[Dict] = field(default_factory=list)
+    roi_results: List[Dict] = field(default_factory=list)
     motion_detected: bool = False
     motion_level: float = 0.0
     processing_time: float = 0.0
@@ -79,10 +101,7 @@ class DetectionResult:
 
 
 class MotionDetector:
-    """
-    轻量级运动检测器
-    使用帧间差分实现，用于触发GPU推理
-    """
+    """Simple frame-diff motion detector."""
 
     def __init__(self, threshold: float = 0.1, history_size: int = 5):
         self.threshold = threshold
@@ -91,12 +110,6 @@ class MotionDetector:
         self._diff_history: List[float] = []
 
     def detect(self, frame: np.ndarray) -> Tuple[bool, float]:
-        """
-        检测是否有显著运动
-
-        Returns:
-            Tuple[has_motion, motion_level]
-        """
         if frame is None or frame.size == 0:
             return False, 0.0
 
@@ -107,143 +120,217 @@ class MotionDetector:
             self._prev_frame = gray
             return False, 0.0
 
-        # 计算帧差
         diff = cv2.absdiff(self._prev_frame, gray)
         thresh = cv2.threshold(diff, 25, 255, cv2.THRESH_BINARY)[1]
-        
-        # 计算运动比例
         motion_ratio = np.sum(thresh > 0) / thresh.size
-        
-        # 记录历史
+
         self._diff_history.append(motion_ratio)
         if len(self._diff_history) > self.history_size:
             self._diff_history.pop(0)
-        
-        # 平滑判断
-        avg_motion = np.mean(self._diff_history)
-        has_motion = avg_motion > self.threshold
 
+        avg_motion = float(np.mean(self._diff_history))
         self._prev_frame = gray
-        return has_motion, avg_motion
+        return avg_motion > self.threshold, avg_motion
 
     def reset(self):
-        """重置检测器"""
         self._prev_frame = None
         self._diff_history.clear()
 
 
 class VideoProcessor:
-    """
-    视频处理器
-    
-    核心功能：
-    1. 降帧策略 - 降低GPU负载
-    2. ROI裁剪 - 减少输入数据量
-    3. 动静检测触发 - 优化计算资源
-    4. AI推理 - YOLOv8/ONNX模型
-    """
+    """Single-camera video processor."""
 
-    def __init__(self, config: ProcessorConfig, alert_callback: Optional[Callable] = None):
+    def __init__(
+        self,
+        config: ProcessorConfig,
+        alert_callback: Optional[Callable] = None,
+        roi_update_callback: Optional[Callable[[str, List[Dict]], None]] = None,
+    ):
         self.config = config
         self.alert_callback = alert_callback
-        
+        self.roi_update_callback = roi_update_callback
+
         self.running = False
         self._thread: Optional[threading.Thread] = None
         self._capture: Optional[cv2.VideoCapture] = None
-        
-        # 组件初始化
+
         self.motion_detector = MotionDetector(threshold=config.motion_threshold)
         self.model = None
-        
-        # 状态统计
-        self._stats = {
-            'frames_read': 0,
-            'frames_analyzed': 0,
-            'alerts_triggered': 0,
-            'last_motion': None,
-            'last_analyze': None,
-            'uptime': 0
-        }
-        
-        self._start_time = time.time()
-        self._last_motion_time = 0
-        self._last_analyze_time = 0
-        self._in_motion_mode = False
 
-    def load_model(self, model_path: str = "yolov8n.pt"):
-        """加载AI模型"""
+        self._stats = {
+            "frames_read": 0,
+            "frames_analyzed": 0,
+            "alerts_triggered": 0,
+            "last_motion": None,
+            "last_analyze": None,
+            "uptime": 0,
+            "last_frame_at": None,
+            "last_analyze_at": None,
+            "last_successful_read_at": None,
+            "frame_read_failures": 0,
+        }
+
+        self._start_time = time.time()
+        self._last_motion_time = 0.0
+        self._last_analyze_time = 0.0
+        self._in_motion_mode = False
+        self._latest_roi_results: List[Dict] = []
+        self._latest_frame: Optional[np.ndarray] = None
+        self._roi_confirmation_counts: Dict[str, int] = {}
+        self._roi_recovery_counts: Dict[str, int] = {}
+        self._detection_confirmation_counts: Dict[str, int] = {}
+        self._detection_recovery_counts: Dict[str, int] = {}
+
+    def _get_capture_source(self):
+        stream_url = self.config.stream_url
+        if isinstance(stream_url, int):
+            return stream_url
+
+        normalized = str(stream_url or "").strip()
+        lowered = normalized.lower()
+        for prefix in ("local://", "webcam://", "camera://"):
+            if not lowered.startswith(prefix):
+                continue
+            index_text = normalized[len(prefix):].strip()
+            if index_text.isdigit():
+                return int(index_text)
+            break
+
+        return normalized
+
+    def load_model(self, model_path: str = "yolov8n.pt", use_gpu: bool = True):
         if not YOLO_AVAILABLE:
             logger.warning("ultralytics is not installed; falling back to mock detection.")
             return False
-
         if not model_path or not Path(model_path).exists():
             logger.error("Model file does not exist: %s", model_path)
             return False
-        
+
         try:
             self.model = YOLO(model_path)
+            if hasattr(self.model, "to"):
+                target_device = "cuda" if use_gpu and torch is not None and torch.cuda.is_available() else "cpu"
+                self.model.to(target_device)
             logger.info("Model loaded successfully: %s", model_path)
             return True
-        except Exception as e:
+        except Exception as exc:
+            if self._is_weights_only_compat_error(exc):
+                logger.warning("Retrying model load with torch weights_only compatibility fallback: %s", model_path)
+                try:
+                    self.model = self._load_yolo_with_weights_compat(model_path)
+                    if hasattr(self.model, "to"):
+                        target_device = "cuda" if use_gpu and torch is not None and torch.cuda.is_available() else "cpu"
+                        self.model.to(target_device)
+                    logger.info("Model loaded successfully after compatibility retry: %s", model_path)
+                    return True
+                except Exception:
+                    logger.exception("Compatibility retry failed for model: %s", model_path)
             logger.exception("Failed to load model: %s", model_path)
             return False
 
+    @staticmethod
+    def _is_weights_only_compat_error(error: Exception) -> bool:
+        message = str(error)
+        return isinstance(error, pickle.UnpicklingError) or "Weights only load failed" in message or "weights_only" in message
+
+    @staticmethod
+    def _load_yolo_with_weights_compat(model_path: str):
+        if torch is None:
+            raise RuntimeError("torch is not available for compatibility retry")
+
+        original_load = torch.load
+
+        def load_with_compat(*args, **kwargs):
+            kwargs.setdefault("weights_only", False)
+            return original_load(*args, **kwargs)
+
+        torch.load = load_with_compat
+        try:
+            return YOLO(model_path)
+        finally:
+            torch.load = original_load
+
     def load_onnx_model(self, model_path: str):
-        """加载ONNX模型"""
         if not ONNX_AVAILABLE:
             logger.warning("onnxruntime is not installed.")
             return False
-        
+
         try:
             self.model = ort.InferenceSession(model_path)
             logger.info("ONNX model loaded successfully: %s", model_path)
             return True
-        except Exception as e:
+        except Exception:
             logger.exception("Failed to load ONNX model: %s", model_path)
             return False
 
-    def probe_stream(self, attempts: int = 2, delay: float = 0.2) -> bool:
-        """启动前探测视频流可用性"""
-        capture = cv2.VideoCapture(self.config.stream_url)
-        try:
-            if not capture.isOpened():
-                return False
+    def probe_stream(self, attempts: int = 2, delay: float = 0.2, timeout_seconds: float = 3.0) -> bool:
+        result: Dict[str, bool] = {"value": False}
+        capture_source = self._get_capture_source()
 
-            for _ in range(attempts):
-                ret, frame = capture.read()
-                if ret and frame is not None and getattr(frame, "size", 0) > 0:
-                    return True
-                time.sleep(delay)
+        def worker():
+            capture = cv2.VideoCapture()
+            try:
+                open_timeout = getattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC", None)
+                read_timeout = getattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC", None)
+                if open_timeout is not None:
+                    capture.set(open_timeout, 1500)
+                if read_timeout is not None:
+                    capture.set(read_timeout, 1500)
+
+                capture.open(capture_source)
+                if not capture.isOpened():
+                    result["value"] = False
+                    return
+
+                for _ in range(attempts):
+                    ret, frame = capture.read()
+                    if ret and frame is not None and getattr(frame, "size", 0) > 0:
+                        result["value"] = True
+                        return
+                    time.sleep(delay)
+            finally:
+                capture.release()
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        thread.join(timeout_seconds)
+        if thread.is_alive():
+            logger.error("Stream probe timed out: %s", self.config.camera_id)
             return False
-        finally:
-            capture.release()
+        return result["value"]
 
     def _get_analyze_interval(self) -> float:
-        """根据状态获取分析间隔"""
-        if self._in_motion_mode:
-            return self.config.motion_trigger_interval
-        else:
-            return self.config.analyze_interval
+        interval = self.config.motion_trigger_interval if self._in_motion_mode else self.config.analyze_interval
+        if self.config.critical_mode:
+            target_interval = max(0.5, float(self.config.target_alarm_latency_seconds) / 3.0)
+            interval = min(interval, target_interval)
+        return max(0.0, float(interval))
 
     def _apply_roi(self, frame: np.ndarray) -> np.ndarray:
-        """应用ROI裁剪"""
         if not self.config.use_roi:
             return frame
-        
+
         x1 = max(0, self.config.roi_x1)
         y1 = max(0, self.config.roi_y1)
         x2 = min(frame.shape[1], self.config.roi_x2)
         y2 = min(frame.shape[0], self.config.roi_y2)
-        
         if x2 > x1 and y2 > y1:
             return frame[y1:y2, x1:x2]
         return frame
 
+    def _is_local_file_stream(self) -> bool:
+        stream_url = str(self.config.stream_url or "").strip()
+        if not stream_url:
+            return False
+        if Path(stream_url).exists():
+            return True
+        return Path(stream_url).suffix.lower() in {".mp4", ".avi", ".mov", ".mkv", ".wmv"}
+
     def _crop_roi(self, frame: np.ndarray, roi: Dict) -> Optional[np.ndarray]:
-        x = int(max(0, roi.get('x', 0)))
-        y = int(max(0, roi.get('y', 0)))
-        w = int(max(0, roi.get('width', 0)))
-        h = int(max(0, roi.get('height', 0)))
+        x = int(max(0, roi.get("x", 0)))
+        y = int(max(0, roi.get("y", 0)))
+        w = int(max(0, roi.get("width", 0)))
+        h = int(max(0, roi.get("height", 0)))
         if w <= 0 or h <= 0:
             return None
         x2 = min(frame.shape[1], x + w)
@@ -259,178 +346,423 @@ class VideoProcessor:
             return maximum
         return None
 
+    @staticmethod
+    def _normalize_optional_float(value: Optional[float]) -> Optional[float]:
+        if value is None:
+            return None
+        return float(value)
+
+    @staticmethod
+    def _classify_roi_severity(is_abnormal: bool) -> str:
+        return "warning" if is_abnormal else "normal"
+
+    def _classify_meter_severity(self, value: float, minimum: Optional[float], maximum: Optional[float]) -> str:
+        if minimum is None and maximum is None:
+            return "normal"
+
+        if minimum is not None and value < minimum:
+            distance = minimum - value
+        elif maximum is not None and value > maximum:
+            distance = value - maximum
+        else:
+            return "normal"
+
+        span = None
+        if minimum is not None and maximum is not None and maximum > minimum:
+            span = maximum - minimum
+        elif minimum is not None:
+            span = abs(minimum) if minimum != 0 else 1.0
+        elif maximum is not None:
+            span = abs(maximum) if maximum != 0 else 1.0
+
+        ratio = distance / max(float(span or 1.0), 1e-6)
+        if ratio <= 0.1:
+            return "warning"
+        if ratio <= 0.25:
+            return "error"
+        return "critical"
+
+    def _get_required_confirmation_count(self, category: str) -> int:
+        if not self.config.critical_mode:
+            return 1
+        mapping = {
+            "water": self.config.water_confirmation_frames,
+            "water_leak": self.config.water_confirmation_frames,
+            "intrusion": self.config.intrusion_confirmation_frames,
+            "indicator": self.config.indicator_confirmation_frames,
+            "meter": self.config.meter_confirmation_frames,
+        }
+        return max(1, int(mapping.get(category, 1)))
+
+    def _update_confirmation_state(
+        self,
+        counts: Dict[str, int],
+        recovery_counts: Dict[str, int],
+        key: str,
+        is_abnormal: bool,
+        required_count: int,
+    ) -> Tuple[int, bool]:
+        recovery_required = max(1, int(self.config.recovery_confirmation_frames))
+        if is_abnormal:
+            counts[key] = counts.get(key, 0) + 1
+            recovery_counts[key] = 0
+            count = counts[key]
+            return count, count >= required_count
+
+        recovery_counts[key] = recovery_counts.get(key, 0) + 1
+        if recovery_counts[key] >= recovery_required:
+            counts[key] = 0
+        return counts.get(key, 0), False
+
+    def _build_quality_metadata(self, roi_frame: Optional[np.ndarray]) -> Optional[Dict]:
+        if not self.config.enable_roi_diagnostics:
+            return None
+
+        if roi_frame is None or roi_frame.size == 0:
+            return {
+                "quality_ok": False,
+                "quality_status": "invalid_roi",
+                "quality_score": 0.0,
+                "diagnostic_message": "ROI is invalid or empty.",
+            }
+
+        gray = cv2.cvtColor(roi_frame, cv2.COLOR_BGR2GRAY)
+        mean_brightness = float(np.mean(gray))
+        bright_ratio = float(np.mean(gray >= self.config.roi_bright_threshold))
+        blur_score = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+        status = "normal"
+        message = ""
+        if mean_brightness < float(self.config.roi_dark_threshold):
+            status = "too_dark"
+            message = "ROI is too dark for reliable recognition."
+        elif bright_ratio > 0.4:
+            status = "too_bright"
+            message = "ROI is overexposed."
+        elif self.config.roi_blur_threshold > 0 and blur_score < float(self.config.roi_blur_threshold):
+            status = "blurry"
+            message = "ROI is too blurry for reliable recognition."
+
+        quality_ok = status == "normal"
+        score = 1.0 if quality_ok else 0.0
+        return {
+            "quality_ok": quality_ok,
+            "quality_status": status,
+            "quality_score": score,
+            "diagnostic_message": message,
+        }
+
+    def _attach_roi_runtime_metadata(self, roi_result: Dict, quality_metadata: Optional[Dict]) -> Dict:
+        if not (self.config.critical_mode or self.config.enable_roi_diagnostics):
+            return roi_result
+
+        roi_type = str(roi_result.get("roi_type", ""))
+        roi_id = str(roi_result.get("roi_id", ""))
+        required_count = self._get_required_confirmation_count(roi_type)
+        quality_ok = True if quality_metadata is None else bool(quality_metadata["quality_ok"])
+        is_abnormal = bool(roi_result.get("is_abnormal")) and quality_ok
+
+        count, confirmed = self._update_confirmation_state(
+            self._roi_confirmation_counts,
+            self._roi_recovery_counts,
+            f"{roi_type}:{roi_id}",
+            is_abnormal,
+            required_count,
+        )
+
+        roi_result.update(
+            {
+                "confirmed": bool(is_abnormal and confirmed),
+                "confirmation_count": count if is_abnormal else 0,
+                "required_confirmation_count": required_count,
+                "quality_ok": quality_ok,
+                "quality_status": "normal" if quality_metadata is None else quality_metadata["quality_status"],
+                "quality_score": 1.0 if quality_metadata is None else quality_metadata["quality_score"],
+                "diagnostic_message": "" if quality_metadata is None else quality_metadata["diagnostic_message"],
+            }
+        )
+
+        if not quality_ok:
+            roi_result["is_abnormal"] = False
+            roi_result["severity"] = "info"
+            roi_result["state"] = "unavailable"
+
+        return roi_result
+
+    def _build_indicator_roi_result(self, indicator: Dict, value: float, state: str) -> Dict:
+        threshold_min = self._normalize_optional_float(indicator.get("threshold_min"))
+        threshold_max = self._normalize_optional_float(indicator.get("threshold_max"))
+        is_abnormal = self._threshold_violation(value, threshold_min, threshold_max) is not None
+        return {
+            "roi_id": indicator.get("id"),
+            "roi_name": indicator.get("name") or indicator.get("id"),
+            "roi_type": "indicator",
+            "value": float(value),
+            "threshold_min": threshold_min,
+            "threshold_max": threshold_max,
+            "is_abnormal": is_abnormal,
+            "severity": self._classify_roi_severity(is_abnormal),
+            "state": state,
+        }
+
+    def _build_meter_roi_result(self, meter: Dict, value: float) -> Dict:
+        threshold_min = self._normalize_optional_float(meter.get("threshold_min"))
+        threshold_max = self._normalize_optional_float(meter.get("threshold_max"))
+        value = float(value)
+        is_abnormal = self._threshold_violation(value, threshold_min, threshold_max) is not None
+        state = "normal"
+        if threshold_min is not None and value < threshold_min:
+            state = "low"
+        elif threshold_max is not None and value > threshold_max:
+            state = "high"
+        return {
+            "roi_id": meter.get("id"),
+            "roi_name": meter.get("name") or meter.get("id"),
+            "roi_type": "meter",
+            "value": value,
+            "threshold_min": threshold_min,
+            "threshold_max": threshold_max,
+            "is_abnormal": is_abnormal,
+            "severity": self._classify_meter_severity(value, threshold_min, threshold_max),
+            "state": state,
+        }
+
     def _evaluate_indicator_meter(self, frame: np.ndarray) -> List[Dict]:
         results: List[Dict] = []
 
         for indicator in self.config.indicators:
             roi_frame = self._crop_roi(frame, indicator)
+            quality_metadata = self._build_quality_metadata(roi_frame)
             if roi_frame is None:
+                if quality_metadata:
+                    results.append(
+                        self._attach_roi_runtime_metadata(
+                            {
+                                "roi_id": indicator.get("id"),
+                                "roi_name": indicator.get("name") or indicator.get("id"),
+                                "roi_type": "indicator",
+                                "value": None,
+                                "threshold_min": self._normalize_optional_float(indicator.get("threshold_min")),
+                                "threshold_max": self._normalize_optional_float(indicator.get("threshold_max")),
+                                "is_abnormal": False,
+                                "severity": "info",
+                                "state": "unavailable",
+                            },
+                            quality_metadata,
+                        )
+                    )
                 continue
+
             state = detect_indicator_state(
                 roi_frame,
-                hsv_range=(tuple(indicator.get('hsv_lower', (0, 0, 0))), tuple(indicator.get('hsv_upper', (179, 255, 255)))),
-                brightness_min=float(indicator.get('brightness_min', 0.0)),
+                hsv_range=(
+                    tuple(indicator.get("hsv_lower", (0, 0, 0))),
+                    tuple(indicator.get("hsv_upper", (179, 255, 255))),
+                ),
+                brightness_min=float(indicator.get("brightness_min", 0.0)),
                 ratio_threshold=0.01,
             )
             value = 1.0 if state == "on" else 0.0
-            threshold = self._threshold_violation(value, indicator.get('threshold_min'), indicator.get('threshold_max'))
-            if threshold is None:
-                continue
-            results.append({
-                'label': 'indicator',
-                'confidence': 1.0,
-                'roi_id': indicator.get('id'),
-                'value': value,
-                'threshold': threshold,
-                'state': state,
-            })
+            roi_result = self._build_indicator_roi_result(indicator, value, state)
+            results.append(self._attach_roi_runtime_metadata(roi_result, quality_metadata))
 
         for meter in self.config.meters:
             roi_frame = self._crop_roi(frame, meter)
+            quality_metadata = self._build_quality_metadata(roi_frame)
             if roi_frame is None:
+                if quality_metadata:
+                    results.append(
+                        self._attach_roi_runtime_metadata(
+                            {
+                                "roi_id": meter.get("id"),
+                                "roi_name": meter.get("name") or meter.get("id"),
+                                "roi_type": "meter",
+                                "value": None,
+                                "threshold_min": self._normalize_optional_float(meter.get("threshold_min")),
+                                "threshold_max": self._normalize_optional_float(meter.get("threshold_max")),
+                                "is_abnormal": False,
+                                "severity": "info",
+                                "state": "unavailable",
+                            },
+                            quality_metadata,
+                        )
+                    )
                 continue
-            value = detect_meter_value_stub(roi_frame, meter.get('meter_type', 'analog'), meter)
+
+            value = detect_meter_value_stub(roi_frame, meter.get("meter_type", "analog"), meter)
             if value is None:
                 continue
-            threshold = self._threshold_violation(value, meter.get('threshold_min'), meter.get('threshold_max'))
-            if threshold is None:
-                continue
-            results.append({
-                'label': 'meter',
-                'confidence': 1.0,
-                'roi_id': meter.get('id'),
-                'value': value,
-                'threshold': threshold,
-            })
+            roi_result = self._build_meter_roi_result(meter, value)
+            results.append(self._attach_roi_runtime_metadata(roi_result, quality_metadata))
 
         return results
 
     def _detect_with_yolo(self, frame: np.ndarray) -> List[Dict]:
-        """使用YOLO进行检测"""
         if self.model is None:
             return []
-        
+
         results = self.model(frame, verbose=False)
         detections = []
-        
-        for r in results:
-            for box in r.boxes:
+        for result in results:
+            for box in result.boxes:
                 cls_id = int(box.cls[0])
-                conf = float(box.conf[0])
+                confidence = float(box.conf[0])
                 raw_label = self.model.names[cls_id]
                 label = self._normalize_detection_label(raw_label)
-                
-                if conf > self.config.confidence_threshold and label in self.config.detect_types:
-                    x1, y1, x2, y2 = map(int, box.xyxy[0])
-                    detections.append({
-                        'label': label,
-                        'model_label': raw_label,
-                        'confidence': round(conf, 3),
-                        'bbox': [x1, y1, x2, y2],
-                        'area': (x2 - x1) * (y2 - y1)
-                    })
-        
+                if confidence <= self.config.confidence_threshold or label not in self.config.detect_types:
+                    continue
+
+                x1, y1, x2, y2 = map(int, box.xyxy[0])
+                detections.append(
+                    {
+                        "label": label,
+                        "model_label": raw_label,
+                        "confidence": round(confidence, 3),
+                        "bbox": [x1, y1, x2, y2],
+                        "area": (x2 - x1) * (y2 - y1),
+                    }
+                )
         return detections
 
-    def _normalize_detection_label(self, raw_label: str) -> str:
-        """把模型标签转换为业务标签"""
-        label_map = {
-            'person': 'intrusion',
-        }
-        return label_map.get(raw_label, raw_label)
+    @staticmethod
+    def _normalize_detection_label(raw_label: str) -> str:
+        return normalize_visual_label(raw_label) or str(raw_label or "").strip().lower()
 
     def _detect_with_onnx(self, frame: np.ndarray) -> List[Dict]:
-        """使用ONNX进行检测（占位实现）"""
-        # ONNX检测实现需要根据具体模型结构
         return []
 
+    def _filter_confirmed_ai_detections(self, detections: List[Dict]) -> List[Dict]:
+        if not self.config.critical_mode:
+            return detections
+
+        grouped: Dict[str, List[Dict]] = {}
+        for detection in detections:
+            grouped.setdefault(str(detection.get("label", "")), []).append(detection)
+
+        tracked_labels = {"intrusion", "water_leak"}
+        confirmed_detections: List[Dict] = []
+
+        for label in tracked_labels:
+            required = self._get_required_confirmation_count(label)
+            present = label in grouped
+            count, confirmed = self._update_confirmation_state(
+                self._detection_confirmation_counts,
+                self._detection_recovery_counts,
+                label,
+                present,
+                required,
+            )
+            if present and confirmed:
+                for detection in grouped[label]:
+                    enriched = dict(detection)
+                    enriched["confirmed"] = True
+                    enriched["confirmation_count"] = count
+                    enriched["required_confirmation_count"] = required
+                    confirmed_detections.append(enriched)
+
+        for label, label_detections in grouped.items():
+            if label not in tracked_labels:
+                confirmed_detections.extend(label_detections)
+
+        return confirmed_detections
+
     def process_frame(self, frame: np.ndarray) -> DetectionResult:
-        """处理单帧"""
         start_time = time.time()
-        
-        # 1. 应用ROI裁剪
+        self._latest_frame = frame.copy() if frame is not None else None
         processed_frame = self._apply_roi(frame)
-        
-        # 2. 运动检测
+
         has_motion, motion_level = self.motion_detector.detect(processed_frame)
-        
-        # 3. 更新运动模式状态
         if has_motion:
             self._last_motion_time = time.time()
             self._in_motion_mode = True
         elif time.time() - self._last_motion_time > 5.0:
             self._in_motion_mode = False
-        
-        detections = []
-        
-        # 4. 根据间隔决定是否进行AI分析
+
+        detections: List[Dict] = []
         current_time = time.time()
         analyze_interval = self._get_analyze_interval()
-        
-        if current_time - self._last_analyze_time >= analyze_interval:
-            # 执行AI检测
-            if self.model is not None:
-                if YOLO_AVAILABLE and isinstance(self.model, type(YOLO)):
-                    detections = self._detect_with_yolo(processed_frame)
-                elif ONNX_AVAILABLE:
-                    detections = self._detect_with_onnx(processed_frame)
-            
-            self._last_analyze_time = current_time
-            self._stats['frames_analyzed'] += 1
 
-        # 4. 指示灯/仪表阈值检测
-        detections.extend(self._evaluate_indicator_meter(frame))
-        
-        # 5. 组装结果
+        if current_time - self._last_analyze_time >= analyze_interval:
+            if self.model is not None:
+                if YOLO_AVAILABLE and YOLO is not None and isinstance(self.model, YOLO):
+                    detections = self._detect_with_yolo(processed_frame)
+                else:
+                    detections = self._detect_with_onnx(processed_frame)
+            self._last_analyze_time = current_time
+            self._stats["frames_analyzed"] += 1
+            self._stats["last_analyze_at"] = datetime.now().isoformat()
+
+        detections = self._filter_confirmed_ai_detections(detections)
+
+        roi_results = self._evaluate_indicator_meter(frame)
+        roi_alerts = [
+            dict(result)
+            for result in roi_results
+            if result.get("is_abnormal") and (not self.config.critical_mode or result.get("confirmed", True))
+        ]
+        detections.extend(roi_alerts)
+
+        self._latest_roi_results = [dict(roi_result) for roi_result in roi_results]
+        if self.roi_update_callback:
+            self.roi_update_callback(
+                self.config.camera_id,
+                [dict(roi_result) for roi_result in roi_results],
+            )
+
         result = DetectionResult(
             camera_id=self.config.camera_id,
             frame_time=datetime.now(),
             detections=detections,
+            roi_results=roi_results,
             motion_detected=has_motion,
             motion_level=round(motion_level, 4),
             processing_time=round(time.time() - start_time, 4),
-            frame_shape=frame.shape[:2]
+            frame_shape=frame.shape[:2],
         )
-        
-        # 6. 触发报警回调
+
         if detections and self.alert_callback:
             self.alert_callback(self.config.camera_id, detections)
-            self._stats['alerts_triggered'] += 1
-        
+            self._stats["alerts_triggered"] += 1
+
         return result
 
     def _capture_loop(self):
-        """视频捕获主循环"""
+        capture_source = self._get_capture_source()
         while self.running:
             if not self._capture or not self._capture.isOpened():
-                # 尝试重新连接
-                self._capture = cv2.VideoCapture(self.config.stream_url)
+                self._capture = cv2.VideoCapture(capture_source)
                 if not self._capture.isOpened():
                     time.sleep(5)
                     continue
-            
+
             ret, frame = self._capture.read()
             if not ret:
+                self._stats["frame_read_failures"] += 1
+                if self._is_local_file_stream():
+                    rewound = self._capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    if not rewound:
+                        self._capture.release()
+                        self._capture = cv2.VideoCapture(capture_source)
+                    continue
                 logger.warning("Camera frame read failed, retrying: %s", self.config.camera_id)
                 time.sleep(2)
                 continue
-            
-            self._stats['frames_read'] += 1
-            
-            # 处理帧（不阻塞主循环）
+
+            self._stats["frames_read"] += 1
+            timestamp = datetime.now().isoformat()
+            self._stats["last_frame_at"] = timestamp
+            self._stats["last_successful_read_at"] = timestamp
             try:
                 self.process_frame(frame)
-            except Exception as e:
+            except Exception:
                 logger.exception("Frame processing failed for camera %s", self.config.camera_id)
-            
-            # 控制帧率
+
             time.sleep(0.01)
 
     def start(self):
-        """启动处理"""
         if self.running:
             return
-        
+
         self.running = True
         self._start_time = time.time()
         self._thread = threading.Thread(target=self._capture_loop, daemon=True)
@@ -438,7 +770,6 @@ class VideoProcessor:
         logger.info("Video analysis started for camera %s", self.config.camera_id)
 
     def stop(self):
-        """停止处理"""
         self.running = False
         if self._thread:
             self._thread.join(timeout=2)
@@ -447,121 +778,149 @@ class VideoProcessor:
         logger.info("Video analysis stopped for camera %s", self.config.camera_id)
 
     def get_stats(self) -> Dict:
-        """获取统计信息"""
         return {
             **self._stats,
-            'uptime': int(time.time() - self._start_time),
-            'in_motion_mode': self._in_motion_mode,
-            'last_analyze': self._last_analyze_time,
-            'model_loaded': self.model is not None,
+            "uptime": int(time.time() - self._start_time),
+            "in_motion_mode": self._in_motion_mode,
+            "last_analyze": self._last_analyze_time,
+            "model_loaded": self.model is not None,
+            "critical_mode": self.config.critical_mode,
+            "effective_analyze_interval": self._get_analyze_interval(),
+            "last_frame_at": self._stats.get("last_frame_at"),
+            "last_analyze_at": self._stats.get("last_analyze_at"),
+            "last_successful_read_at": self._stats.get("last_successful_read_at"),
+            "frame_read_failures": self._stats.get("frame_read_failures", 0),
         }
 
+    def get_latest_roi_results(self) -> List[Dict]:
+        return [dict(result) for result in self._latest_roi_results]
+
     def update_config(self, **kwargs):
-        """更新配置"""
         for key, value in kwargs.items():
             if hasattr(self.config, key):
                 setattr(self.config, key, value)
 
     def capture_snapshot(self) -> Optional[str]:
-        """捕获当前帧"""
+        frame = None
         if self._capture and self._capture.isOpened():
-            ret, frame = self._capture.read()
-            if ret:
-                # 编码为base64
-                _, buffer = cv2.imencode('.jpg', frame)
-                return base64.b64encode(buffer).decode()
+            ret, live_frame = self._capture.read()
+            if ret and live_frame is not None and getattr(live_frame, "size", 0) > 0:
+                frame = live_frame
+
+        if frame is None:
+            frame = self._latest_frame
+
+        if frame is not None and getattr(frame, "size", 0) > 0:
+            _, buffer = cv2.imencode(".jpg", frame)
+            return base64.b64encode(buffer).decode()
         return None
 
 
 class AIEngine:
-    """
-    AI引擎管理器
-    
-    管理所有摄像头的分析任务，支持动态添加/删除
-    """
-    
+    """Manages video processors for all cameras."""
+
     def __init__(self):
         self.processors: Dict[str, VideoProcessor] = {}
         self.alert_queue = queue.Queue()
         self._running = False
-        
-    def add_camera(self, camera_id: str, stream_url: str, config: Dict, 
-                   alert_callback: Optional[Callable] = None) -> bool:
-        """添加摄像头"""
+
+    def add_camera(
+        self,
+        camera_id: str,
+        stream_url: str,
+        config: Dict,
+        alert_callback: Optional[Callable] = None,
+        roi_update_callback: Optional[Callable[[str, List[Dict]], None]] = None,
+    ) -> bool:
         if camera_id in self.processors:
             logger.warning("Camera processor already exists: %s", camera_id)
             return False
-        
-        # 创建配置
+
         proc_config = ProcessorConfig(
             camera_id=camera_id,
             stream_url=stream_url,
-            analyze_interval=config.get('analyze_interval', 5.0),
-            fast_interval=config.get('fast_interval', 1.0),
-            use_roi=config.get('use_roi', False),
-            roi_x1=config.get('roi_x1', 0),
-            roi_y1=config.get('roi_y1', 0),
-            roi_x2=config.get('roi_x2', 0),
-            roi_y2=config.get('roi_y2', 0),
-            confidence_threshold=config.get('confidence_threshold', 0.6),
-            use_sub_stream=config.get('use_sub_stream', True),
-            detect_types=config.get('detect_types', ['fire', 'smoke', 'water', 'intrusion'])
+            analyze_interval=config.get("analyze_interval", 5.0),
+            fast_interval=config.get("fast_interval", 1.0),
+            motion_trigger_interval=config.get("motion_trigger_interval", 0.5),
+            use_roi=config.get("use_roi", False),
+            roi_x1=config.get("roi_x1", 0),
+            roi_y1=config.get("roi_y1", 0),
+            roi_x2=config.get("roi_x2", 0),
+            roi_y2=config.get("roi_y2", 0),
+            confidence_threshold=config.get("confidence_threshold", 0.6),
+            motion_threshold=config.get("motion_threshold", 0.1),
+            use_sub_stream=config.get("use_sub_stream", True),
+            use_gpu=bool(config.get("use_gpu", True)),
+            detect_types=normalize_detect_types(config.get("detect_types", DEFAULT_CAMERA_DETECT_TYPES)),
+            indicators=list(config.get("indicators", [])),
+            meters=list(config.get("meters", [])),
+            critical_mode=bool(config.get("critical_mode", False)),
+            target_alarm_latency_seconds=float(config.get("target_alarm_latency_seconds", 3.0)),
+            water_confirmation_frames=int(config.get("water_confirmation_frames", 2)),
+            intrusion_confirmation_frames=int(config.get("intrusion_confirmation_frames", 2)),
+            indicator_confirmation_frames=int(config.get("indicator_confirmation_frames", 3)),
+            meter_confirmation_frames=int(config.get("meter_confirmation_frames", 3)),
+            recovery_confirmation_frames=int(config.get("recovery_confirmation_frames", 2)),
+            enable_roi_diagnostics=bool(config.get("enable_roi_diagnostics", False)),
+            roi_dark_threshold=float(config.get("roi_dark_threshold", 10.0)),
+            roi_bright_threshold=float(config.get("roi_bright_threshold", 245.0)),
+            roi_blur_threshold=float(config.get("roi_blur_threshold", 0.0)),
         )
-        
-        # 创建处理器
-        processor = VideoProcessor(proc_config, alert_callback)
-        
-        # 加载模型
-        model_path = config.get('model_path', 'yolov8n.pt')
-        if not processor.load_model(model_path):
+
+        processor = VideoProcessor(
+            proc_config,
+            alert_callback=alert_callback,
+            roi_update_callback=roi_update_callback,
+        )
+
+        model_path = config.get("model_path", "yolov8n.pt")
+        has_roi_workload = bool(proc_config.indicators or proc_config.meters)
+        try:
+            model_loaded = processor.load_model(model_path, use_gpu=proc_config.use_gpu)
+        except TypeError:
+            model_loaded = processor.load_model(model_path)
+        if not model_loaded and not has_roi_workload:
             return False
+        if not processor.model and has_roi_workload:
+            logger.warning("Proceeding without model for ROI-only processing: %s", camera_id)
 
         if not processor.probe_stream():
             logger.error("Stream probe failed: %s", camera_id)
             return False
-        
-        # 启动
+
         processor.start()
         self.processors[camera_id] = processor
-        
         return True
 
     def remove_camera(self, camera_id: str) -> bool:
-        """移除摄像头"""
         if camera_id not in self.processors:
             return False
-        
         self.processors[camera_id].stop()
         del self.processors[camera_id]
         return True
 
     def start_all(self):
-        """启动所有处理器"""
         self._running = True
         for processor in self.processors.values():
             if not processor.running:
                 processor.start()
 
     def stop_all(self):
-        """停止所有处理器"""
         self._running = False
         for processor in self.processors.values():
             processor.stop()
 
     def get_all_stats(self) -> Dict[str, Dict]:
-        """获取所有处理器统计"""
-        return {cam_id: p.get_stats() for cam_id, p in self.processors.items()}
+        return {camera_id: processor.get_stats() for camera_id, processor in self.processors.items()}
 
     def get_snapshot(self, camera_id: str) -> Optional[str]:
-        """获取摄像头快照"""
-        if camera_id in self.processors:
-            return self.processors[camera_id].capture_snapshot()
+        processor = self.processors.get(camera_id)
+        if processor:
+            return processor.capture_snapshot()
         return None
 
     def get_processor(self, camera_id: str) -> Optional[VideoProcessor]:
-        """获取处理器"""
         return self.processors.get(camera_id)
 
 
-# 全局实例
 ai_engine = AIEngine()

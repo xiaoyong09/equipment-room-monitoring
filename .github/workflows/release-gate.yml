@@ -1,0 +1,63 @@
+name: Release Gate
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - "codex/**"
+
+jobs:
+  release-gate:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set Up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set Up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Prepare Runtime Fixture
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .\assets\models | Out-Null
+          if (-not (Test-Path .\assets\models\yolov8n.pt)) {
+            [System.IO.File]::WriteAllBytes((Join-Path (Resolve-Path .\assets\models).Path 'yolov8n.pt'), [byte[]](0))
+          }
+
+          @'
+          from backend.models.config import SystemConfig
+
+          cfg = SystemConfig(
+              db_path="./data/monitor.db",
+              model_path="./assets/models/yolov8n.pt",
+              auth_enabled=True,
+              enable_voice=False,
+              enable_push=False,
+          )
+          cfg.save("config/system.ci.json")
+          '@ | python -
+
+          python .\scripts\bootstrap_runtime_security.py `
+            --config-path .\config\system.ci.json `
+            --credentials-output .\secrets\ci-bootstrap.json `
+            --username admin `
+            --password CI-Monitor-123 `
+            --trusted-host 127.0.0.1 `
+            --trusted-host localhost
+
+      - name: Run Release Gate
+        shell: pwsh
+        env:
+          MONITOR_CONFIG_PATH: ${{ github.workspace }}\config\system.ci.json
+        run: .\scripts\build_release.ps1

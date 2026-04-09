@@ -37,6 +37,10 @@ data/
 logs/
 *.db
 .worktrees/
+backups/
+config/system.json
+secrets/
+deploy/output/
 
 # Node
 node_modules/
