@@ -1,7 +1,10 @@
 <template>
   <div class="page-container">
     <div class="page-header">
-      <h2 class="page-title">报警记录</h2>
+      <div>
+        <h2 class="page-title">报警记录</h2>
+        <div class="page-subtitle">支持确认接警、转派、备注模板与超时提醒</div>
+      </div>
     </div>
 
     <div class="table-container">
@@ -27,6 +30,19 @@
           </template>
         </el-table-column>
         <el-table-column prop="source_name" label="来源" width="140" />
+        <el-table-column label="流程" min-width="220">
+          <template #default="{ row }">
+            <div class="workflow-cell">
+              <div class="workflow-cell__line">处理人：{{ row.handler || row.workflow?.assigned_to || '-' }}</div>
+              <div class="workflow-cell__line">截止：{{ formatTime(row.workflow?.due_at) }}</div>
+              <div class="workflow-cell__line">
+                <el-tag v-if="row.workflow?.is_overdue" type="danger">已超时</el-tag>
+                <el-tag v-else-if="row.workflow?.assigned_to" type="warning">已转派</el-tag>
+                <el-tag v-else type="info">待确认</el-tag>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="ROI 详情" min-width="240">
           <template #default="{ row }">
             <div v-if="hasRoiSummary(row)" class="roi-summary">
@@ -48,13 +64,12 @@
             <el-tag :type="getStatusTag(row.status)">{{ getStatusText(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="handler" label="处理人" width="100" />
         <el-table-column prop="occurred_at" label="发生时间" width="180">
           <template #default="{ row }">
             {{ formatTime(row.occurred_at) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="240" fixed="right">
+        <el-table-column label="操作" width="320" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="row.status === 'pending'"
@@ -62,10 +77,11 @@
               size="small"
               @click="handleAlarm(row)"
             >
-              处理
+              确认接警
             </el-button>
+            <el-button size="small" @click="showAssignDialog(row)">转派</el-button>
             <el-button
-              v-if="row.status === 'handling'"
+              v-if="['pending', 'handling'].includes(row.status)"
               type="success"
               size="small"
               @click="showResolveDialog(row)"
@@ -105,10 +121,35 @@
       </div>
     </div>
 
-    <el-dialog v-model="resolveVisible" title="解决报警" width="420px">
+    <el-dialog v-model="assignVisible" title="转派报警" width="420px">
+      <el-form :model="assignForm" label-width="90px">
+        <el-form-item label="转派给">
+          <el-input v-model="assignForm.assignee" placeholder="请输入接手人" />
+        </el-form-item>
+        <el-form-item label="截止分钟">
+          <el-input-number v-model="assignForm.due_minutes" :min="1" :max="240" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="assignVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitAssign">确定</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="resolveVisible" title="解决报警" width="460px">
       <el-form :model="resolveForm" label-width="90px">
         <el-form-item label="处理人">
           <el-input v-model="resolveForm.handler" placeholder="请输入处理人" />
+        </el-form-item>
+        <el-form-item label="备注模板">
+          <el-select v-model="templateCategory" placeholder="模板分类" clearable class="template-category">
+            <el-option v-for="category in templateCategories" :key="category" :label="category" :value="category" />
+          </el-select>
+          <div class="note-templates">
+            <el-button v-for="template in filteredNoteTemplates" :key="template.key" size="small" @click="applyTemplate(template)">
+              {{ template.label }}
+            </el-button>
+          </div>
         </el-form-item>
         <el-form-item label="处理备注">
           <el-input v-model="resolveForm.note" type="textarea" rows="3" />
@@ -130,6 +171,7 @@ import {
   ElForm,
   ElFormItem,
   ElInput,
+  ElInputNumber,
   ElMessage,
   ElOption,
   ElPagination,
@@ -138,10 +180,13 @@ import {
   ElTableColumn,
   ElTag
 } from 'element-plus'
+import { alarmApi } from '@/utils/api'
 import { useAlarmStore } from '@/stores/alarm'
+import { useAuthStore } from '@/stores/auth'
 import { getAlarmRoiSummary, getSeverityTagType, getSeverityText } from '@/utils/roiRealtime'
 
 const alarmStore = useAlarmStore()
+const authStore = useAuthStore()
 
 const loading = computed(() => alarmStore.loading)
 const alarms = computed(() => alarmStore.alarms)
@@ -151,11 +196,38 @@ const statusFilter = ref('')
 const currentPage = ref(1)
 const pageSize = ref(20)
 
+const assignVisible = ref(false)
+const assignId = ref(null)
+const assignForm = ref({
+  assignee: '',
+  due_minutes: 30
+})
+
 const resolveVisible = ref(false)
 const resolveId = ref(null)
 const resolveForm = ref({
   handler: '',
   note: ''
+})
+
+const noteTemplates = ref([])
+const templateCategory = ref('')
+const templateCategories = computed(() =>
+  [...new Set((noteTemplates.value || []).map(item => item.category).filter(Boolean))]
+)
+const filteredNoteTemplates = computed(() => {
+  const items = [...(noteTemplates.value || [])]
+  items.sort((left, right) => {
+    const categoryDelta = String(left.category || '').localeCompare(String(right.category || ''))
+    if (categoryDelta !== 0) {
+      return categoryDelta
+    }
+    return String(left.label || '').localeCompare(String(right.label || ''))
+  })
+  if (!templateCategory.value) {
+    return items
+  }
+  return items.filter(item => item.category === templateCategory.value)
 })
 
 async function fetchAlarms() {
@@ -168,18 +240,55 @@ async function fetchAlarms() {
 
 async function handleAlarm(alarm) {
   try {
-    await alarmStore.handleAlarm(alarm.id, { handler: '当前用户' })
-    ElMessage.success('已开始处理')
+    await alarmStore.handleAlarm(alarm.id, { handler: authStore.username || '管理员' })
+    ElMessage.success('已确认接警')
     fetchAlarms()
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || '操作失败')
   }
 }
 
+function showAssignDialog(alarm) {
+  assignId.value = alarm.id
+  assignForm.value = {
+    assignee: alarm.handler || '',
+    due_minutes: 30
+  }
+  assignVisible.value = true
+}
+
+async function submitAssign() {
+  try {
+    await alarmStore.assignAlarm(assignId.value, {
+      assignee: assignForm.value.assignee,
+      assigned_by: authStore.username || '管理员',
+      due_minutes: assignForm.value.due_minutes
+    })
+    ElMessage.success('转派成功')
+    assignVisible.value = false
+    fetchAlarms()
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '转派失败')
+  }
+}
+
 function showResolveDialog(alarm) {
   resolveId.value = alarm.id
-  resolveForm.value = { handler: '', note: '' }
+  resolveForm.value = { handler: authStore.username || alarm.handler || '', note: alarm.handle_note || '' }
+  templateCategory.value = ''
   resolveVisible.value = true
+}
+
+async function applyTemplate(template) {
+  resolveForm.value.note = template.note
+  try {
+    await alarmStore.applyNoteTemplate(resolveId.value, {
+      template_key: template.key,
+      note: template.note
+    })
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '应用模板失败')
+  }
 }
 
 async function submitResolve() {
@@ -224,10 +333,11 @@ function getAlarmTypeTag(type) {
     water_leak: 'info',
     intrusion: 'danger',
     abnormal: 'warning',
-    temp_high: 'danger',
-    temp_low: 'warning',
-    humidity_high: 'warning',
-    humidity_low: 'warning'
+    camera_offline: 'danger',
+    sensor_offline: 'warning',
+    gateway_offline: 'warning',
+    disk_low: 'danger',
+    service_anomaly: 'danger'
   }
   return map[type] || 'info'
 }
@@ -244,7 +354,12 @@ function getAlarmTypeText(type) {
     humidity_high: '湿度过高',
     humidity_low: '湿度过低',
     smoke_sensor: '烟感报警',
-    water_leak_sensor: '漏水报警'
+    water_leak_sensor: '漏水报警',
+    camera_offline: '摄像头离线',
+    sensor_offline: '传感器离线',
+    gateway_offline: '网关离线',
+    disk_low: '磁盘不足',
+    service_anomaly: '服务异常'
   }
   return map[type] || type
 }
@@ -277,11 +392,24 @@ function formatTime(value) {
 }
 
 onMounted(() => {
-  fetchAlarms()
+  Promise.all([
+    fetchAlarms(),
+    alarmApi.getNoteTemplates().then((payload) => {
+      noteTemplates.value = payload.items || []
+    }).catch(() => {
+      noteTemplates.value = []
+    })
+  ])
 })
 </script>
 
 <style scoped lang="scss">
+.page-subtitle {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #64748b;
+}
+
 .toolbar {
   margin-bottom: 16px;
 }
@@ -292,10 +420,17 @@ onMounted(() => {
   justify-content: flex-end;
 }
 
+.workflow-cell,
 .roi-summary {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.workflow-cell__line,
+.roi-summary__meta {
+  font-size: 12px;
+  color: #64748b;
 }
 
 .roi-summary__head {
@@ -310,8 +445,13 @@ onMounted(() => {
   color: #0f172a;
 }
 
-.roi-summary__meta {
-  font-size: 12px;
-  color: #64748b;
+.note-templates {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.template-category {
+  width: 160px;
 }
 </style>

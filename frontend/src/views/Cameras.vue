@@ -1,15 +1,30 @@
 <template>
   <div class="page-container">
-    <div class="page-header">
-      <h2 class="page-title">摄像头管理</h2>
-      <el-button type="primary" @click="showAddDialog">
-        <el-icon><Plus /></el-icon>
-        添加摄像头
-      </el-button>
+    <div class="page-header cameras-header">
+      <div>
+        <h2 class="page-title">摄像头管理</h2>
+        <div class="page-subtitle">支持批量启停分析、批量导入设备与跳转 ROI 调试</div>
+      </div>
+      <div class="header-actions">
+        <el-button @click="importVisible = true">批量导入</el-button>
+        <el-button type="primary" @click="showAddDialog">
+          <el-icon><Plus /></el-icon>
+          添加摄像头
+        </el-button>
+      </div>
     </div>
 
     <div class="table-container">
-      <el-table :data="cameras" v-loading="loading">
+      <div class="bulk-toolbar">
+        <div class="bulk-toolbar__meta">已选择 {{ selectedIds.length }} 台摄像头</div>
+        <div class="bulk-toolbar__actions">
+          <el-button :disabled="selectedIds.length === 0" type="success" @click="bulkStart">批量启动分析</el-button>
+          <el-button :disabled="selectedIds.length === 0" type="warning" @click="bulkStop">批量停止分析</el-button>
+        </div>
+      </div>
+
+      <el-table :data="cameras" v-loading="loading" @selection-change="handleSelectionChange">
+        <el-table-column type="selection" width="48" />
         <el-table-column prop="name" label="名称" min-width="160">
           <template #default="{ row }">
             <el-button link type="primary" @click="$router.push(`/cameras/${row.id}`)">
@@ -30,7 +45,7 @@
             <el-tag :type="getStatusTag(row.status)">{{ getStatusText(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="280" fixed="right">
+        <el-table-column label="操作" width="300" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="row.status !== 'analyzing'"
@@ -48,6 +63,7 @@
             >
               停止分析
             </el-button>
+            <el-button size="small" @click="$router.push(`/cameras/${row.id}`)">ROI调试</el-button>
             <el-button size="small" @click="editCamera(row)">编辑</el-button>
             <el-popconfirm title="确定删除该摄像头？" @confirm="deleteCamera(row.id)">
               <template #reference>
@@ -96,25 +112,35 @@
         <el-button type="primary" @click="submitForm">确定</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="importVisible" title="批量导入摄像头" width="720px">
+      <el-alert type="info" :closable="false" show-icon title="请输入 JSON 数组，每项至少包含 name 和 ip。" />
+      <el-input v-model="importText" type="textarea" :rows="14" class="import-box" />
+      <template #footer>
+        <el-button @click="importVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitImport">导入</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import {
+  ElAlert,
   ElButton,
   ElDialog,
   ElForm,
   ElFormItem,
   ElIcon,
   ElInput,
+  ElMessage,
   ElOption,
   ElPopconfirm,
   ElSelect,
   ElTable,
   ElTableColumn,
-  ElTag,
-  ElMessage
+  ElTag
 } from 'element-plus'
 import { useCameraStore } from '@/stores/camera'
 
@@ -122,10 +148,13 @@ const cameraStore = useCameraStore()
 
 const loading = computed(() => cameraStore.loading)
 const cameras = computed(() => cameraStore.cameras)
+const selectedIds = ref([])
 
 const dialogVisible = ref(false)
+const importVisible = ref(false)
 const isEdit = ref(false)
 const editId = ref(null)
+const importText = ref('[\n  {\n    "name": "机房摄像头1",\n    "ip": "192.168.1.10",\n    "camera_type": "hikvision"\n  }\n]')
 
 const form = ref({
   name: '',
@@ -149,6 +178,10 @@ function resetForm() {
     location: '',
     rtsp_url: ''
   }
+}
+
+function handleSelectionChange(rows) {
+  selectedIds.value = rows.map(item => item.id)
 }
 
 function showAddDialog() {
@@ -195,6 +228,17 @@ async function submitForm() {
   }
 }
 
+async function submitImport() {
+  try {
+    const items = JSON.parse(importText.value)
+    await cameraStore.bulkUpsert(items)
+    ElMessage.success('批量导入完成')
+    importVisible.value = false
+  } catch (error) {
+    ElMessage.error(error.message || error.response?.data?.detail || '导入失败')
+  }
+}
+
 async function deleteCamera(id) {
   try {
     await cameraStore.deleteCamera(id)
@@ -223,6 +267,24 @@ async function stopAnalysis(id) {
   }
 }
 
+async function bulkStart() {
+  try {
+    const result = await cameraStore.bulkStartAnalysis(selectedIds.value)
+    ElMessage.success(`已批量启动 ${result.started} 台摄像头`)
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '批量启动失败')
+  }
+}
+
+async function bulkStop() {
+  try {
+    const result = await cameraStore.bulkStopAnalysis(selectedIds.value)
+    ElMessage.success(`已批量停止 ${result.stopped} 台摄像头`)
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '批量停止失败')
+  }
+}
+
 function getCameraTypeText(type) {
   const map = { hikvision: '海康威视', ezviz: '萤石', dahua: '大华', uniview: '宇视' }
   return map[type] || type
@@ -242,3 +304,43 @@ onMounted(() => {
   cameraStore.fetchCameras()
 })
 </script>
+
+<style scoped lang="scss">
+.cameras-header {
+  gap: 16px;
+}
+
+.page-subtitle {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.header-actions,
+.bulk-toolbar,
+.bulk-toolbar__actions {
+  display: flex;
+  align-items: center;
+}
+
+.header-actions,
+.bulk-toolbar__actions {
+  gap: 10px;
+}
+
+.bulk-toolbar {
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.bulk-toolbar__meta {
+  font-size: 13px;
+  color: #475569;
+}
+
+.import-box {
+  margin-top: 12px;
+}
+</style>

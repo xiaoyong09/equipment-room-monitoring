@@ -42,6 +42,12 @@ const routes = [
     name: 'Settings',
     meta: { title: '系统设置' },
     component: () => import('@/views/Settings.vue')
+  },
+  {
+    path: '/watchboard',
+    name: 'Watchboard',
+    meta: { title: '值守大屏' },
+    component: () => import('@/views/Watchboard.vue')
   }
 ]
 

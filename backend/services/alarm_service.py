@@ -7,7 +7,7 @@ import queue
 import threading
 import time
 from typing import List, Optional, Callable, Dict
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ..models.alarm import Alarm, AlarmStatus, AlarmType
 from .database import DatabaseService
@@ -122,6 +122,38 @@ class AlarmService:
         self._notify(alarm, 'resolved')
         
         return True
+
+    def assign_alarm(self, alarm_id: str, assignee: str, assigned_by: str = "", due_minutes: int = 30) -> bool:
+        alarm = self.db.get_alarm(alarm_id)
+        if not alarm:
+            return False
+
+        workflow = self._get_workflow(alarm)
+        workflow["assigned_to"] = assignee
+        workflow["assigned_by"] = assigned_by
+        workflow["assigned_at"] = datetime.now().isoformat()
+        due_base = alarm.occurred_at if isinstance(alarm.occurred_at, datetime) else datetime.now()
+        workflow["due_at"] = (due_base + timedelta(minutes=max(1, int(due_minutes or 1)))).isoformat()
+        alarm.data["workflow"] = workflow
+        if assignee:
+            alarm.handler = assignee
+        self.db.save_alarm(alarm)
+        self._notify(alarm, 'updated')
+        return True
+
+    def apply_note_template(self, alarm_id: str, template_key: str, note: str) -> bool:
+        alarm = self.db.get_alarm(alarm_id)
+        if not alarm:
+            return False
+
+        workflow = self._get_workflow(alarm)
+        workflow["note_template_key"] = template_key
+        workflow["last_note_at"] = datetime.now().isoformat()
+        alarm.data["workflow"] = workflow
+        alarm.handle_note = note
+        self.db.save_alarm(alarm)
+        self._notify(alarm, 'updated')
+        return True
     
     def start_handle(self, alarm_id: str, handler: str = "") -> bool:
         """开始处理"""
@@ -130,6 +162,10 @@ class AlarmService:
             return False
         
         alarm.start_handle(handler)
+        workflow = self._get_workflow(alarm)
+        workflow["acknowledged_by"] = handler
+        workflow["acknowledged_at"] = datetime.now().isoformat()
+        alarm.data["workflow"] = workflow
         self.db.save_alarm(alarm)
         self._notify(alarm, 'updated')
         
@@ -188,6 +224,40 @@ class AlarmService:
                         source_type: Optional[str] = None) -> int:
         """获取报警总数"""
         return self.db.count_alarms(status=status, room=room, source_type=source_type)
+
+    @staticmethod
+    def _get_workflow(alarm: Alarm) -> Dict:
+        workflow = alarm.data.get("workflow")
+        if isinstance(workflow, dict):
+            return dict(workflow)
+        return {}
+
+    @staticmethod
+    def _serialize_alarm_with_workflow(alarm: Alarm) -> Dict:
+        payload = alarm.to_dict()
+        workflow = alarm.data.get("workflow") if isinstance(alarm.data, dict) else {}
+        workflow = dict(workflow or {})
+        due_at = workflow.get("due_at")
+        if due_at:
+            try:
+                workflow["is_overdue"] = datetime.fromisoformat(due_at) < datetime.now()
+            except ValueError:
+                workflow["is_overdue"] = False
+        else:
+            workflow["is_overdue"] = False
+        payload["workflow"] = workflow
+        return payload
+
+    def get_alarms_with_workflow(
+        self,
+        status: Optional[AlarmStatus] = None,
+        limit: int = 100,
+        offset: int = 0,
+        room: Optional[str] = None,
+        source_type: Optional[str] = None,
+    ) -> List[Dict]:
+        alarms = self.get_alarms(status=status, limit=limit, offset=offset, room=room, source_type=source_type)
+        return [self._serialize_alarm_with_workflow(alarm) for alarm in alarms]
 
     def get_stats(self, days: int = 30) -> Dict:
         """获取报警统计"""

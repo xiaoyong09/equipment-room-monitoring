@@ -255,3 +255,48 @@ def test_create_runtime_backup_avoids_directory_name_collisions(tmp_path, monkey
     assert first["ready"] is True
     assert second["ready"] is True
     assert first["backup_dir"] != second["backup_dir"]
+
+
+def test_update_config_persists_to_active_runtime_config_path(tmp_path, monkeypatch):
+    config_path = tmp_path / "runtime-config" / "system.json"
+    config_path.parent.mkdir(parents=True)
+    model_path = tmp_path / "assets" / "models" / "model.pt"
+    model_path.parent.mkdir(parents=True)
+    model_path.write_bytes(b"model")
+
+    config = SystemConfig(
+        db_path=str(tmp_path / "data" / "monitor.db"),
+        model_path=str(model_path),
+        enable_voice=False,
+        enable_push=False,
+        auth_enabled=False,
+    )
+    config_path.write_text(config.to_json(), encoding="utf-8")
+
+    monkeypatch.setenv("MONITOR_CONFIG_PATH", str(config_path))
+
+    from fastapi.testclient import TestClient
+
+    with TestClient(main.app) as client:
+        response = client.put(
+            "/api/config",
+            json={
+                "port": 8123,
+                "push_webhook": "https://monitor.example.com/hook",
+            },
+        )
+
+        assert response.status_code == 200
+
+    persisted = SystemConfig.load(str(config_path))
+    assert persisted.port == 8123
+    assert persisted.push_webhook == "https://monitor.example.com/hook"
+
+    main.db_service = None
+    main.alarm_service = None
+    main.camera_service = None
+    main.sensor_service = None
+    main.voice_service = None
+    main.push_service = None
+    main.config = None
+    main.manager.active_connections.clear()

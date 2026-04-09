@@ -6,6 +6,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [Console]::OutputEncoding
+$env:PYTHONIOENCODING = 'utf-8'
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $projectRoot
@@ -34,7 +38,7 @@ try {
 
     $configPath = $restore.restored_paths.config
     $frontendDist = $restore.restored_paths.frontend_dist
-    $config = Get-Content -Path $configPath -Raw | ConvertFrom-Json
+    $config = Get-Content -Path $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
     $config.host = '127.0.0.1'
     $config.port = $Port

@@ -6,6 +6,7 @@ import os
 import uuid
 import threading
 import time
+from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Callable
 
 from ..models.camera import Camera, CameraStatus, CameraType
@@ -28,6 +29,7 @@ class CameraService:
         self._processors: Dict[str, VideoProcessor] = {}
         self._latest_roi_results: Dict[str, List[Dict]] = {}
         self._roi_update_subscribers: List[Callable[[str, List[Dict]], None]] = []
+        self._preview_sessions: Dict[str, Dict] = {}
         self._ai_engine = AIEngine()
     
     def create_camera(
@@ -44,8 +46,18 @@ class CameraService:
         """创建摄像头"""
         # 自动生成RTSP地址
         if not rtsp_url and ip:
-            if camera_type == CameraType.HIKVISION:
-                rtsp_url = HikvisionAdapter.get_sub_stream_url(ip, username, password)
+            try:
+                rtsp_url = StreamFactory.create_stream_url(
+                    camera_type.value,
+                    ip=ip,
+                    user=username,
+                    password=password,
+                    channel=1,
+                    stream_type="sub",
+                )
+            except Exception:
+                if camera_type == CameraType.HIKVISION:
+                    rtsp_url = HikvisionAdapter.get_sub_stream_url(ip, username, password)
         
         camera = Camera(
             id=str(uuid.uuid4()),
@@ -100,7 +112,8 @@ class CameraService:
                 [dict(det)],
                 roi_payload=roi_payload,
             )
-            self.alarm_service.create_alarm(alarm, cooldown=60)
+            cooldown = max(0, int(getattr(self.system_config, "alarm_cooldown", 60) or 0))
+            self.alarm_service.create_alarm(alarm, cooldown=cooldown)
 
     def _roi_update_callback(self, camera_id: str, results: List[Dict]):
         cached_results = [dict(result) for result in results]
@@ -141,6 +154,7 @@ class CameraService:
         # 创建配置
         config = {
             'model_path': self.system_config.model_path,
+            'use_gpu': self.system_config.use_gpu,
             'analyze_interval': camera.config.analyze_interval,
             'fast_interval': camera.config.fast_interval,
             'motion_trigger_interval': camera.config.fast_interval,
@@ -286,11 +300,206 @@ class CameraService:
     def get_all_stats(self) -> Dict[str, Dict]:
         """获取所有摄像头统计"""
         return self._ai_engine.get_all_stats()
+
+    def bulk_start_analysis(self, camera_ids: List[str]) -> Dict[str, int]:
+        started = sum(1 for camera_id in camera_ids if self.start_analysis(camera_id))
+        return {"requested": len(camera_ids), "started": started}
+
+    def bulk_stop_analysis(self, camera_ids: List[str]) -> Dict[str, int]:
+        stopped = sum(1 for camera_id in camera_ids if self.stop_analysis(camera_id))
+        return {"requested": len(camera_ids), "stopped": stopped}
+
+    def bulk_upsert(self, items: List[Dict]) -> Dict[str, int]:
+        created = 0
+        updated = 0
+        for item in items or []:
+            camera_id = str(item.get("id", "")).strip()
+            existing = self.db.get_camera(camera_id) if camera_id else None
+            if existing:
+                for key, value in item.items():
+                    if hasattr(existing, key):
+                        setattr(existing, key, value)
+                self.update_camera(existing)
+                updated += 1
+                continue
+            self.create_camera(
+                name=item.get("name", ""),
+                ip=item.get("ip", ""),
+                camera_type=CameraType(item.get("camera_type", CameraType.HIKVISION.value)),
+                username=item.get("username", "admin"),
+                password=item.get("password", ""),
+                room=item.get("room", ""),
+                location=item.get("location", ""),
+                rtsp_url=item.get("rtsp_url", ""),
+            )
+            created += 1
+        return {"requested": len(items or []), "created": created, "updated": updated}
+
+    @staticmethod
+    def _normalize_indicator_payload(items: List[Dict]) -> List[Dict]:
+        normalized = []
+        for index, item in enumerate(items or [], start=1):
+            normalized.append(
+                {
+                    "id": item.get("id", f"indicator-{index}"),
+                    "name": item.get("name", f"Indicator {index}"),
+                    "x": int(item.get("x", 0)),
+                    "y": int(item.get("y", 0)),
+                    "width": int(item.get("width", 0)),
+                    "height": int(item.get("height", 0)),
+                    "enabled": bool(item.get("enabled", True)),
+                    "hsv_lower": list(item.get("hsv_lower", [0, 0, 0])),
+                    "hsv_upper": list(item.get("hsv_upper", [179, 255, 255])),
+                    "brightness_min": float(item.get("brightness_min", 0.0)),
+                    "threshold_min": item.get("threshold_min"),
+                    "threshold_max": item.get("threshold_max"),
+                }
+            )
+        return normalized
+
+    @staticmethod
+    def _normalize_meter_payload(items: List[Dict]) -> List[Dict]:
+        normalized = []
+        for index, item in enumerate(items or [], start=1):
+            normalized.append(
+                {
+                    "id": item.get("id", f"meter-{index}"),
+                    "name": item.get("name", f"Meter {index}"),
+                    "x": int(item.get("x", 0)),
+                    "y": int(item.get("y", 0)),
+                    "width": int(item.get("width", 0)),
+                    "height": int(item.get("height", 0)),
+                    "meter_type": item.get("meter_type", "analog"),
+                    "enabled": bool(item.get("enabled", True)),
+                    "scale_min": float(item.get("scale_min", 0.0)),
+                    "scale_max": float(item.get("scale_max", 100.0)),
+                    "threshold_min": item.get("threshold_min"),
+                    "threshold_max": item.get("threshold_max"),
+                }
+            )
+        return normalized
+
+    def start_roi_preview(self, camera_id: str, indicators: List[Dict], meters: List[Dict], duration_seconds: int = 90) -> Dict:
+        camera = self.db.get_camera(camera_id)
+        if not camera:
+            raise ValueError("camera not found")
+
+        preview = {
+            "camera_id": camera_id,
+            "preview_active": True,
+            "expires_at": (datetime.now() + timedelta(seconds=max(5, int(duration_seconds or 5)))).isoformat(),
+            "indicators": self._normalize_indicator_payload(indicators),
+            "meters": self._normalize_meter_payload(meters),
+        }
+        self._preview_sessions[camera_id] = preview
+
+        processor = self._processors.get(camera_id)
+        if processor and hasattr(processor, "update_config"):
+            processor.update_config(
+                indicators=preview["indicators"],
+                meters=preview["meters"],
+            )
+
+        return dict(preview)
+
+    def clear_roi_preview(self, camera_id: str) -> bool:
+        preview = self._preview_sessions.pop(camera_id, None)
+        if not preview:
+            return False
+
+        camera = self.db.get_camera(camera_id)
+        processor = self._processors.get(camera_id)
+        if camera and processor and hasattr(processor, "update_config"):
+            processor.update_config(
+                indicators=[
+                    {
+                        "id": i.id,
+                        "name": i.name,
+                        "x": i.x,
+                        "y": i.y,
+                        "width": i.width,
+                        "height": i.height,
+                        "enabled": i.enabled,
+                        "hsv_lower": i.hsv_lower,
+                        "hsv_upper": i.hsv_upper,
+                        "brightness_min": i.brightness_min,
+                        "threshold_min": i.threshold_min,
+                        "threshold_max": i.threshold_max,
+                    } for i in camera.indicators
+                ],
+                meters=[
+                    {
+                        "id": m.id,
+                        "name": m.name,
+                        "x": m.x,
+                        "y": m.y,
+                        "width": m.width,
+                        "height": m.height,
+                        "meter_type": m.meter_type,
+                        "enabled": m.enabled,
+                        "scale_min": m.scale_min,
+                        "scale_max": m.scale_max,
+                        "threshold_min": m.threshold_min,
+                        "threshold_max": m.threshold_max,
+                    } for m in camera.meters
+                ],
+            )
+        return True
+
+    def get_roi_preview(self, camera_id: str) -> Optional[Dict]:
+        preview = self._preview_sessions.get(camera_id)
+        if not preview:
+            return None
+        expires_at = datetime.fromisoformat(preview["expires_at"])
+        if expires_at < datetime.now():
+            self.clear_roi_preview(camera_id)
+            return None
+        return dict(preview)
+
+    def copy_roi_profile(self, source_camera_id: str, target_camera_ids: List[str]) -> int:
+        source = self.db.get_camera(source_camera_id)
+        if not source:
+            return 0
+
+        copied = 0
+        for target_id in target_camera_ids:
+            target = self.db.get_camera(target_id)
+            if not target:
+                continue
+            target.rois = [self.db._serialize_runtime_item(item) for item in source.rois]
+            target.indicators = [self.db._serialize_runtime_item(item) for item in source.indicators]
+            target.meters = [self.db._serialize_runtime_item(item) for item in source.meters]
+            self.db.save_camera(target)
+            copied += 1
+        return copied
     
     def capture_snapshot(self, camera_id: str) -> Optional[str]:
         """捕获快照"""
         return self._ai_engine.get_snapshot(camera_id)
     
+    def get_snapshot_payload(self, camera_id: str) -> Optional[Dict]:
+        camera = self.db.get_camera(camera_id)
+        if not camera:
+            return None
+
+        snapshot = self.capture_snapshot(camera_id)
+        if snapshot:
+            return {
+                "camera_id": camera.id,
+                "status": camera.status.value,
+                "available": True,
+                "reason": None,
+                "image": snapshot,
+            }
+
+        return {
+            "camera_id": camera.id,
+            "status": camera.status.value,
+            "available": False,
+            "reason": "camera_not_analyzing" if camera.status != CameraStatus.ANALYZING else "snapshot_unavailable",
+            "image": None,
+        }
+
     def get_analyzing_cameras(self) -> List[str]:
         """获取正在分析的摄像头ID列表"""
         return list(self._processors.keys())

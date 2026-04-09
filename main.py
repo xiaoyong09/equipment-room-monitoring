@@ -5,6 +5,7 @@ import logging
 import os
 import sys
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
@@ -18,12 +19,25 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from backend.services.database import DatabaseService
 from backend.services.alarm_service import AlarmService
 from backend.services.camera_service import CameraService
+from backend.core.gateway_adapter import gateway_adapter_registry
+from backend.services.gateway_service import GatewayService
+from backend.services.operations_service import OperationsService
+from backend.services.push_service import PushService
 from backend.core.deployment import (
     collect_delivery_readiness,
     ensure_runtime_directories,
     resolve_frontend_path,
 )
+from backend.core.diagnostics import (
+    build_diagnostics_bundle,
+    delete_diagnostics_archive,
+    get_cleanup_status,
+    list_diagnostics_history,
+    query_diagnostics_history,
+    resolve_diagnostics_archive,
+)
 from backend.core.logging_config import configure_application_logging
+from backend.core.diagnostics import build_diagnostics_bundle
 from backend.core.security import (
     SESSION_COOKIE_NAME,
     apply_security_headers,
@@ -45,9 +59,13 @@ db_service: Optional[DatabaseService] = None
 alarm_service: Optional[AlarmService] = None
 camera_service: Optional[CameraService] = None
 sensor_service: Optional[SensorService] = None
+gateway_service: Optional[GatewayService] = None
 voice_service: Optional[VoiceService] = None
+push_service: Optional[PushService] = None
+operations_service: Optional[OperationsService] = None
 config: Optional[SystemConfig] = None
 logger = logging.getLogger("monitoring.main")
+service_started_at = datetime.now()
 
 
 def get_config_path() -> str:
@@ -167,6 +185,13 @@ def register_alarm_event_handlers(alarm_service: AlarmService, loop: asyncio.Abs
                 future.add_done_callback(lambda f: f.exception())
             except Exception:
                 logger.exception("Failed to broadcast alarm event")
+            if event_type == "created" and voice_service:
+                try:
+                    voice_service.speak_alarm(alarm.alarm_type.value)
+                except Exception:
+                    logger.exception("Failed to queue voice notification")
+            if push_service:
+                push_service.send_alarm_event(event_type, alarm)
         return callback
 
     for event_type in ("created", "updated", "resolved", "closed", "ignored"):
@@ -190,7 +215,7 @@ def register_camera_roi_event_handlers(camera_service: CameraService, loop: asyn
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global db_service, alarm_service, camera_service, sensor_service, voice_service, config
+    global db_service, alarm_service, camera_service, sensor_service, gateway_service, voice_service, push_service, operations_service, config
     
     # 鍚姩鏃跺垵濮嬪寲鏈嶅姟
     logger.info("Initializing services")
@@ -210,10 +235,25 @@ async def lifespan(app: FastAPI):
 
     alarm_service = AlarmService(db_service)
     camera_service = CameraService(db_service, alarm_service, system_config=config)
-    sensor_service = SensorService(db_service, alarm_service)
+    sensor_service = SensorService(db_service, alarm_service, system_config=config)
+    gateway_service = GatewayService(db_service, sensor_service=sensor_service, system_config=config)
     voice_service = VoiceService(
         enabled=config.enable_voice and config.tts_enabled,
         volume=config.voice_volume,
+    )
+    push_service = PushService(
+        enabled=config.enable_push,
+        webhook=config.push_webhook,
+    )
+    operations_service = OperationsService(
+        db=db_service,
+        alarm_service=alarm_service,
+        camera_service=camera_service,
+        sensor_service=sensor_service,
+        gateway_service=gateway_service,
+        system_config=config,
+        config_path=config_path,
+        service_started_at=service_started_at,
     )
     reconciled_camera_count = camera_service.reconcile_runtime_state()
     if reconciled_camera_count:
@@ -224,6 +264,7 @@ async def lifespan(app: FastAPI):
     register_alarm_event_handlers(alarm_service, asyncio.get_running_loop())
     register_camera_roi_event_handlers(camera_service, asyncio.get_running_loop())
     voice_service.start()
+    operations_service.start()
     logger.info("Services initialized")
 
     yield
@@ -235,6 +276,11 @@ async def lifespan(app: FastAPI):
         alarm_service.stop()
     if voice_service:
         voice_service.stop()
+    if operations_service:
+        operations_service.stop()
+        operations_service = None
+    gateway_service = None
+    push_service = None
     logger.info("Services stopped")
 
 
@@ -311,6 +357,8 @@ async def health_check():
             "camera": bool(camera_service),
             "sensor": bool(sensor_service),
             "voice": bool(voice_service),
+            "push": bool(push_service),
+            "operations": bool(operations_service),
         },
         "delivery": {
             "ready": collect_delivery_readiness(config, get_config_path())["ready"],
@@ -326,6 +374,13 @@ async def readiness_check():
         content=readiness,
         status_code=200 if readiness["ready"] else 503,
     )
+
+
+@app.get("/api/operations/overview")
+async def get_operations_overview():
+    if not operations_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    return operations_service.build_overview()
 
 
 @app.get("/api/auth/me")
@@ -403,8 +458,109 @@ async def update_config(config_data: dict):
         if hasattr(config, key):
             setattr(config, key, value)
     
-    config.save("./config/system.json")
+    config.save(get_config_path())
+    if camera_service:
+        camera_service.system_config = config
+    if sensor_service:
+        sensor_service.system_config = config
+    if gateway_service:
+        gateway_service.system_config = config
+    if voice_service:
+        voice_service.configure(
+            enabled=config.enable_voice and config.tts_enabled,
+            volume=config.voice_volume,
+        )
+    if push_service:
+        push_service.configure(
+            enabled=config.enable_push,
+            webhook=config.push_webhook,
+        )
+    if operations_service:
+        operations_service.system_config = config
+        operations_service.config_path = get_config_path()
     return config.to_dict()
+
+
+def get_diagnostics_output_root() -> Path:
+    return Path(get_runtime_config().backup_path) / "diagnostics"
+
+
+@app.post("/api/system/diagnostics/export")
+async def export_diagnostics_bundle(redaction: str = "standard"):
+    if not db_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    result = build_diagnostics_bundle(
+        system_config=get_runtime_config(),
+        config_path=get_config_path(),
+        output_root=get_diagnostics_output_root(),
+        health_snapshot=await health_check(),
+        operations_snapshot=operations_service.build_overview() if operations_service else {},
+        db=db_service,
+        redaction=redaction,
+    )
+    return result
+
+
+@app.get("/api/system/diagnostics/download")
+async def download_diagnostics_bundle():
+    result = await export_diagnostics_bundle()
+    archive_path = Path(result["archive_path"])
+    return FileResponse(
+        archive_path,
+        media_type="application/zip",
+        filename=archive_path.name,
+    )
+
+
+@app.get("/api/system/diagnostics/history")
+async def get_diagnostics_history(
+    redaction: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    page: int = 1,
+    page_size: int = 20,
+):
+    return query_diagnostics_history(
+        get_diagnostics_output_root(),
+        redaction=redaction or None,
+        date_from=date_from or None,
+        date_to=date_to or None,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@app.get("/api/system/diagnostics/history/{archive_name}")
+async def download_diagnostics_history_item(archive_name: str):
+    try:
+        archive_path = resolve_diagnostics_archive(get_diagnostics_output_root(), archive_name)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Diagnostics archive not found")
+    return FileResponse(
+        archive_path,
+        media_type="application/zip",
+        filename=archive_path.name,
+    )
+
+
+@app.delete("/api/system/diagnostics/history/{archive_name}")
+async def delete_diagnostics_history_item(archive_name: str):
+    deleted = delete_diagnostics_archive(get_diagnostics_output_root(), archive_name)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Diagnostics archive not found")
+    return {"deleted": True, "name": archive_name}
+
+
+@app.post("/api/system/diagnostics/cleanup")
+async def cleanup_diagnostics():
+    from backend.core.diagnostics import cleanup_diagnostics_history
+
+    return cleanup_diagnostics_history(get_diagnostics_output_root(), get_runtime_config())
+
+
+@app.get("/api/system/diagnostics/cleanup-status")
+async def diagnostics_cleanup_status():
+    return get_cleanup_status(get_diagnostics_output_root())
 
 
 # ==================== 鎽勫儚澶碅PI ====================
@@ -445,6 +601,13 @@ async def create_camera(camera_data: dict):
     return camera.to_dict()
 
 
+@app.post("/api/cameras/bulk/upsert")
+async def bulk_upsert_cameras(payload: dict):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    return camera_service.bulk_upsert(list(payload.get("items") or []))
+
+
 @app.put("/api/cameras/{camera_id}")
 async def update_camera(camera_id: str, camera_data: dict):
     if not camera_service:
@@ -481,6 +644,14 @@ async def delete_camera(camera_id: str):
     return {"message": "鍒犻櫎鎴愬姛"}
 
 
+@app.post("/api/cameras/bulk/start")
+async def bulk_start_camera_analysis(data: dict):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    camera_ids = list(data.get("camera_ids") or [])
+    return camera_service.bulk_start_analysis(camera_ids)
+
+
 @app.post("/api/cameras/{camera_id}/start")
 async def start_camera_analysis(camera_id: str):
     if not camera_service:
@@ -490,6 +661,14 @@ async def start_camera_analysis(camera_id: str):
     if not success:
         raise HTTPException(status_code=400, detail="鍚姩澶辫触")
     return {"message": "Analysis started"}
+
+
+@app.post("/api/cameras/bulk/stop")
+async def bulk_stop_camera_analysis(data: dict):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    camera_ids = list(data.get("camera_ids") or [])
+    return camera_service.bulk_stop_analysis(camera_ids)
 
 
 @app.post("/api/cameras/{camera_id}/stop")
@@ -526,15 +705,54 @@ async def get_camera_roi_results(camera_id: str):
     return {"items": camera_service.get_latest_roi_results(camera_id)}
 
 
+@app.post("/api/cameras/{camera_id}/roi-preview")
+async def start_camera_roi_preview(camera_id: str, payload: dict):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    try:
+        preview = camera_service.start_roi_preview(
+            camera_id,
+            payload.get("indicators") or [],
+            payload.get("meters") or [],
+            duration_seconds=int(payload.get("duration_seconds", 90)),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return preview
+
+
+@app.get("/api/cameras/{camera_id}/roi-preview")
+async def get_camera_roi_preview(camera_id: str):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    preview = camera_service.get_roi_preview(camera_id)
+    return {"preview": preview}
+
+
+@app.delete("/api/cameras/{camera_id}/roi-preview")
+async def clear_camera_roi_preview(camera_id: str):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    return {"cleared": camera_service.clear_roi_preview(camera_id)}
+
+
+@app.post("/api/cameras/{camera_id}/roi-copy")
+async def copy_camera_roi_profile(camera_id: str, payload: dict):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    copied = camera_service.copy_roi_profile(camera_id, list(payload.get("target_ids") or []))
+    return {"copied": copied}
+
+
 @app.get("/api/cameras/{camera_id}/snapshot")
 async def get_camera_snapshot(camera_id: str):
     if not camera_service:
         raise HTTPException(status_code=404, detail="鎽勫儚澶翠笉瀛樺湪")
-    
-    snapshot = camera_service.capture_snapshot(camera_id)
-    if not snapshot:
-        raise HTTPException(status_code=404, detail="鏃犳硶鑾峰彇蹇収")
-    return {"image": snapshot}
+
+    payload = camera_service.get_snapshot_payload(camera_id)
+    if not payload:
+        raise HTTPException(status_code=404, detail="鎽勫儚澶翠笉瀛樺湪")
+    return payload
 
 
 @app.post("/api/cameras/{camera_id}/indicators")
@@ -642,6 +860,146 @@ async def get_sensors(room: str = None, gateway_id: str = None):
     return [sensor.to_dict() for sensor in sensors]
 
 
+@app.get("/api/gateways")
+async def get_gateways():
+    if not gateway_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    return [gateway.to_dict() for gateway in gateway_service.get_all_gateways()]
+
+
+@app.get("/api/gateways/{gateway_id}")
+async def get_gateway(gateway_id: str):
+    if not gateway_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    gateway = gateway_service.get_gateway(gateway_id)
+    if not gateway:
+        raise HTTPException(status_code=404, detail="Gateway not found")
+    return {
+        **gateway.to_dict(),
+        "poll_event_summary": gateway_service.get_poll_event_summary(gateway_id),
+    }
+
+
+@app.get("/api/gateway-protocols")
+async def get_gateway_protocols():
+    return {"items": gateway_adapter_registry.list_descriptors()}
+
+
+@app.post("/api/gateways")
+async def create_gateway(gateway_data: dict):
+    if not gateway_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    gateway = gateway_service.create_gateway(
+        name=gateway_data.get("name", ""),
+        device_type=gateway_data.get("device_type", "lora"),
+        protocol_type=gateway_data.get("protocol_type", "http-json"),
+        protocol_config=dict(gateway_data.get("protocol_config") or {}),
+        ip=gateway_data.get("ip", ""),
+        mac=gateway_data.get("mac", ""),
+        room=gateway_data.get("room", ""),
+    )
+    return gateway.to_dict()
+
+
+@app.put("/api/gateways/{gateway_id}")
+async def update_gateway(gateway_id: str, gateway_data: dict):
+    if not gateway_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    gateway = gateway_service.get_gateway(gateway_id)
+    if not gateway:
+        raise HTTPException(status_code=404, detail="Gateway not found")
+    for key, value in gateway_data.items():
+        if hasattr(gateway, key):
+            setattr(gateway, key, value)
+    gateway_service.update_gateway(gateway)
+    return gateway.to_dict()
+
+
+@app.delete("/api/gateways/{gateway_id}")
+async def delete_gateway(gateway_id: str):
+    if not gateway_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    success = gateway_service.delete_gateway(gateway_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Gateway not found")
+    return {"message": "删除成功"}
+
+
+@app.post("/api/gateways/{gateway_id}/heartbeat")
+async def heartbeat_gateway(gateway_id: str, data: dict):
+    if not gateway_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    gateway = gateway_service.heartbeat(gateway_id)
+    if not gateway:
+        raise HTTPException(status_code=404, detail="Gateway not found")
+    return gateway.to_dict()
+
+
+@app.post("/api/gateways/{gateway_id}/test-connection")
+async def test_gateway_connection(gateway_id: str):
+    if not gateway_service:
+        raise HTTPException(status_code=500, detail="链服务未初始化")
+    try:
+        result = gateway_service.test_connection(gateway_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not result:
+        raise HTTPException(status_code=404, detail="Gateway not found")
+    return result
+
+
+@app.post("/api/gateways/{gateway_id}/ingest")
+async def ingest_gateway_payload(gateway_id: str, payload: dict):
+    if not gateway_service or not sensor_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    try:
+        result = gateway_service.ingest(gateway_id, payload, sensor_service=sensor_service)
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not result:
+        raise HTTPException(status_code=404, detail="Gateway not found")
+    return result
+
+
+@app.post("/api/gateways/{gateway_id}/poll")
+async def poll_gateway(gateway_id: str):
+    if not gateway_service:
+        raise HTTPException(status_code=500, detail="链服务未初始化")
+    try:
+        result = gateway_service.poll_gateway(gateway_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not result:
+        raise HTTPException(status_code=404, detail="Gateway not found")
+    return result
+
+
+@app.get("/api/gateways/{gateway_id}/poll-events")
+async def get_gateway_poll_events(
+    gateway_id: str,
+    page: int = 1,
+    page_size: int = 20,
+    event_type: str = "",
+    status: str = "",
+    time_from: str = "",
+    time_to: str = "",
+):
+    if not gateway_service:
+        raise HTTPException(status_code=500, detail="链服务未初始化")
+    gateway = gateway_service.get_gateway(gateway_id)
+    if not gateway:
+        raise HTTPException(status_code=404, detail="Gateway not found")
+    return gateway_service.get_poll_events(
+        gateway_id,
+        page=page,
+        page_size=page_size,
+        event_type=event_type or None,
+        status=status or None,
+        time_from=time_from or None,
+        time_to=time_to or None,
+    )
+
+
 @app.get("/api/sensors/{sensor_id}")
 async def get_sensor(sensor_id: str):
     if not sensor_service:
@@ -671,6 +1029,13 @@ async def create_sensor(sensor_data: dict):
         gateway_id=sensor_data.get("gateway_id", "")
     )
     return sensor.to_dict()
+
+
+@app.post("/api/sensors/bulk/upsert")
+async def bulk_upsert_sensors(payload: dict):
+    if not sensor_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    return sensor_service.bulk_upsert(list(payload.get("items") or []))
 
 
 @app.put("/api/sensors/{sensor_id}")
@@ -735,6 +1100,16 @@ async def get_sensor_stats(sensor_id: str, hours: int = 24):
     return stats
 
 
+@app.post("/api/sensors/bulk/thresholds")
+async def bulk_update_sensor_thresholds(payload: dict):
+    if not sensor_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    return sensor_service.bulk_update_thresholds(
+        list(payload.get("sensor_ids") or []),
+        dict(payload.get("patch") or {}),
+    )
+
+
 # ==================== 鎶ヨAPI ====================
 
 @app.get("/api/alarms")
@@ -764,7 +1139,13 @@ async def get_alarms(
         source_type=source_type,
     )
     return {
-        "items": [alarm.to_dict() for alarm in alarms],
+        "items": alarm_service.get_alarms_with_workflow(
+            status=alarm_status,
+            limit=limit,
+            offset=offset,
+            room=room,
+            source_type=source_type,
+        ),
         "total": total,
         "limit": limit,
         "offset": offset,
@@ -789,6 +1170,24 @@ async def get_pending_alarms():
     return [alarm.to_dict() for alarm in alarms]
 
 
+@app.get("/api/alarms/note-templates")
+async def get_alarm_note_templates():
+    runtime_config = get_runtime_config()
+    return {"items": list(runtime_config.alarm_note_templates)}
+
+
+@app.put("/api/alarms/note-templates")
+async def update_alarm_note_templates(payload: dict):
+    global config
+    runtime_config = get_runtime_config()
+    runtime_config.alarm_note_templates = [dict(item) for item in (payload.get("items") or [])]
+    runtime_config.save(get_config_path())
+    config = runtime_config
+    if operations_service:
+        operations_service.system_config = runtime_config
+    return {"items": runtime_config.alarm_note_templates}
+
+
 @app.get("/api/alarms/{alarm_id}")
 async def get_alarm(alarm_id: str):
     if not alarm_service:
@@ -810,6 +1209,35 @@ async def handle_alarm(alarm_id: str, data: dict):
     if not success:
         raise HTTPException(status_code=404, detail="Alarm not found")
     return {"message": "澶勭悊鎴愬姛"}
+
+
+@app.post("/api/alarms/{alarm_id}/assign")
+async def assign_alarm_endpoint(alarm_id: str, data: dict):
+    if not alarm_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    success = alarm_service.assign_alarm(
+        alarm_id,
+        assignee=data.get("assignee", ""),
+        assigned_by=data.get("assigned_by", ""),
+        due_minutes=int(data.get("due_minutes", getattr(config, "alarm_ack_timeout_minutes", 30))),
+    )
+    if not success:
+        raise HTTPException(status_code=404, detail="Alarm not found")
+    return {"message": "Alarm assigned"}
+
+
+@app.post("/api/alarms/{alarm_id}/note-template")
+async def apply_alarm_note_template_endpoint(alarm_id: str, data: dict):
+    if not alarm_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+    success = alarm_service.apply_note_template(
+        alarm_id,
+        template_key=data.get("template_key", ""),
+        note=data.get("note", ""),
+    )
+    if not success:
+        raise HTTPException(status_code=404, detail="Alarm not found")
+    return {"message": "Alarm note template applied"}
 
 
 @app.post("/api/alarms/{alarm_id}/resolve")

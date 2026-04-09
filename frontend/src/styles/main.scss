@@ -106,6 +106,37 @@ body {
   box-shadow: 0 2px 12px rgba(0,0,0,0.04);
 }
 
+@media (max-width: 900px) {
+  .page-container {
+    .page-header {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 12px;
+    }
+  }
+
+  .chart-container,
+  .table-container {
+    padding: 14px;
+    border-radius: 14px;
+  }
+
+  .stat-card {
+    padding: 16px;
+
+    .stat-icon {
+      width: 52px;
+      height: 52px;
+      font-size: 24px;
+      margin-right: 12px;
+    }
+
+    .stat-info .stat-value {
+      font-size: 24px;
+    }
+  }
+}
+
 .status-dot {
   display: inline-block;
   width: 8px;

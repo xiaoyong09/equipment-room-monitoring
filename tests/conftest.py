@@ -17,16 +17,21 @@ from backend.models.config import SystemConfig
 def test_config(tmp_path, monkeypatch):
     db_path = tmp_path / "monitor.db"
     model_path = tmp_path / "missing-model.pt"
+    config_path = tmp_path / "system.json"
     config = SystemConfig(
         db_path=str(db_path),
         model_path=str(model_path),
+        log_path=str(tmp_path / "logs"),
+        backup_path=str(tmp_path / "backups"),
         use_gpu=False,
         enable_voice=False,
         enable_push=False,
         alarm_cooldown=1,
     )
+    config.save(str(config_path))
 
     monkeypatch.setattr(main.SystemConfig, "load", classmethod(lambda cls, filepath: config))
+    monkeypatch.setenv("MONITOR_CONFIG_PATH", str(config_path))
 
     yield config
 
@@ -35,6 +40,8 @@ def test_config(tmp_path, monkeypatch):
     main.camera_service = None
     main.sensor_service = None
     main.voice_service = None
+    main.push_service = None
+    main.operations_service = None
     main.config = None
     main.manager.active_connections.clear()
 

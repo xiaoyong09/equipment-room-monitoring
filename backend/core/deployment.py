@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -7,12 +9,19 @@ from ..models.config import SystemConfig
 from .security import DEFAULT_PASSWORD_HASH, DEFAULT_SESSION_SECRET
 
 
+FRONTEND_BUILD_MANIFEST_NAME = "build-manifest.json"
+
+
 def get_frontend_dist_path() -> Path:
     return Path(os.environ.get("MONITOR_FRONTEND_DIST", "./frontend/dist")).resolve()
 
 
 def get_frontend_entrypoint() -> Path:
     return get_frontend_dist_path() / "index.html"
+
+
+def get_frontend_build_manifest_path() -> Path:
+    return get_frontend_dist_path() / FRONTEND_BUILD_MANIFEST_NAME
 
 
 def _get_deployment_root(config_path: str) -> Path:
@@ -27,6 +36,111 @@ def _resolve_from_root(root: Path, raw_path: str) -> Path:
     if candidate.is_absolute():
         return candidate.resolve()
     return (root / candidate).resolve()
+
+
+def get_frontend_source_path(config_path: str) -> Path:
+    override = os.environ.get("MONITOR_FRONTEND_SOURCE", "").strip()
+    if override:
+        return Path(override).resolve()
+    return (_get_deployment_root(config_path) / "frontend" / "src").resolve()
+
+
+def _resolve_frontend_root(source_path: Path) -> tuple[Path, Path]:
+    if source_path.name.lower() == "src":
+        return source_path.parent.resolve(), source_path.resolve()
+    candidate = (source_path / "src").resolve()
+    if candidate.exists():
+        return source_path.resolve(), candidate
+    return source_path.resolve(), source_path.resolve()
+
+
+def _iter_frontend_fingerprint_files(source_path: Path) -> List[Path]:
+    frontend_root, source_root = _resolve_frontend_root(source_path)
+    files: List[Path] = []
+    for name in ("package.json", "package-lock.json", "vite.config.js", "vite.config.mjs", "vite.config.ts"):
+        candidate = frontend_root / name
+        if candidate.exists():
+            files.append(candidate)
+    if source_root.exists():
+        files.extend(path for path in sorted(source_root.rglob("*")) if path.is_file())
+    deduped: Dict[str, Path] = {}
+    for path in files:
+        deduped[path.resolve().as_posix()] = path
+    return list(deduped.values())
+
+
+def calculate_frontend_source_hash(source_path: Path) -> Optional[str]:
+    if not source_path.exists():
+        return None
+
+    frontend_root, _ = _resolve_frontend_root(source_path)
+    digest = hashlib.sha256()
+    fingerprint_files = _iter_frontend_fingerprint_files(source_path)
+    if not fingerprint_files:
+        return None
+
+    for path in fingerprint_files:
+        relative = path.resolve().relative_to(frontend_root).as_posix()
+        digest.update(relative.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def read_frontend_build_manifest(dist_path: Optional[Path] = None) -> Optional[Dict]:
+    manifest_path = (dist_path or get_frontend_dist_path()) / FRONTEND_BUILD_MANIFEST_NAME
+    if not manifest_path.exists():
+        return None
+    try:
+        return json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def write_frontend_build_manifest(dist_path: Path, source_path: Path) -> Dict:
+    dist_path = dist_path.resolve()
+    source_path = source_path.resolve()
+    frontend_root, _ = _resolve_frontend_root(source_path)
+    source_hash = calculate_frontend_source_hash(source_path)
+    if not source_hash:
+        raise ValueError(f"Unable to fingerprint frontend sources under {source_path}")
+
+    manifest = {
+        "generated_at": datetime.now(UTC).isoformat(),
+        "source_root": str(source_path),
+        "frontend_root": str(frontend_root),
+        "source_hash": source_hash,
+    }
+    manifest_path = dist_path / FRONTEND_BUILD_MANIFEST_NAME
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return manifest
+
+
+def validate_frontend_build_current(config_path: str) -> tuple[bool, Optional[str], Dict[str, Optional[str]]]:
+    source_path = get_frontend_source_path(config_path)
+    manifest_path = get_frontend_build_manifest_path()
+    current_hash = calculate_frontend_source_hash(source_path) if source_path.exists() else None
+    manifest = read_frontend_build_manifest()
+    manifest_hash = str((manifest or {}).get("source_hash", "")).strip() or None
+
+    details = {
+        "frontend_source_path": str(source_path),
+        "frontend_build_manifest_path": str(manifest_path),
+        "frontend_source_hash": current_hash,
+        "frontend_manifest_hash": manifest_hash,
+    }
+
+    if not source_path.exists():
+        return True, None, details
+    if current_hash is None:
+        return False, "Frontend source files could not be fingerprinted.", details
+    if manifest is None:
+        return False, "Frontend build manifest is missing while frontend sources are present.", details
+    if manifest_hash != current_hash:
+        return False, "Frontend build output is stale compared to current sources.", details
+    return True, None, details
 
 
 def resolve_frontend_path(request_path: str = "") -> Optional[Path]:
@@ -68,6 +182,8 @@ def resolve_runtime_paths(
         "backup_dir": _resolve_from_root(deployment_root, runtime_config.backup_path),
         "frontend_dist": get_frontend_dist_path(),
         "frontend_entrypoint": get_frontend_entrypoint(),
+        "frontend_manifest": get_frontend_build_manifest_path(),
+        "frontend_source": get_frontend_source_path(config_path),
     }
 
 
@@ -98,6 +214,7 @@ def collect_delivery_readiness(
 ) -> Dict:
     runtime_config = system_config or SystemConfig()
     paths = resolve_runtime_paths(runtime_config, config_path)
+    frontend_build_current, frontend_build_issue, frontend_build_details = validate_frontend_build_current(config_path)
 
     checks = {
         "config_path": str(paths["config_file"]),
@@ -108,6 +225,9 @@ def collect_delivery_readiness(
         "model_exists": paths["model_file"].exists(),
         "frontend_dist_path": str(paths["frontend_dist"]),
         "frontend_built": paths["frontend_entrypoint"].exists(),
+        "frontend_source_path": str(paths["frontend_source"]),
+        "frontend_manifest_path": str(paths["frontend_manifest"]),
+        "frontend_build_current": frontend_build_current,
         "log_path": str(paths["log_dir"]),
         "log_path_writable": _is_directory_writable(paths["log_dir"]),
         "backup_path": str(paths["backup_dir"]),
@@ -116,6 +236,7 @@ def collect_delivery_readiness(
         "auth_password_hash_configured": bool(runtime_config.auth_password_hash and runtime_config.auth_password_hash != DEFAULT_PASSWORD_HASH),
         "session_secret_configured": bool(runtime_config.session_secret and runtime_config.session_secret != DEFAULT_SESSION_SECRET),
     }
+    checks.update(frontend_build_details)
 
     issues: List[Dict[str, str]] = []
     if not checks["config_exists"]:
@@ -126,6 +247,8 @@ def collect_delivery_readiness(
         issues.append({"check": "model_exists", "message": "Model file is missing."})
     if not checks["frontend_built"]:
         issues.append({"check": "frontend_built", "message": "Frontend build output is missing."})
+    if checks["frontend_built"] and not checks["frontend_build_current"]:
+        issues.append({"check": "frontend_build_current", "message": frontend_build_issue or "Frontend build output is stale."})
     if not checks["log_path_writable"]:
         issues.append({"check": "log_path_writable", "message": "Log directory is not writable."})
     if not checks["backup_path_writable"]:

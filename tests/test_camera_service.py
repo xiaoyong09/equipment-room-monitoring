@@ -1,5 +1,6 @@
 from backend.models.camera import CameraStatus
 from backend.models.camera import Camera
+from backend.models.camera import CameraType
 from backend.models.config import SystemConfig
 from backend.core.video_processor import VideoProcessor
 from backend.services.alarm_service import AlarmService
@@ -279,3 +280,74 @@ def test_stop_analysis_updates_online_status_without_full_camera_save():
     assert result is True
     assert updated == [(camera.id, CameraStatus.ONLINE)]
     assert camera.id not in service._processors
+
+
+def test_start_analysis_passes_runtime_use_gpu_setting_to_ai_engine(tmp_path):
+    db = DatabaseService(str(tmp_path / "monitor.db"))
+    captured = {}
+    camera = Camera(
+        id="cam-gpu",
+        name="gpu-camera",
+        ip="192.0.2.60",
+        rtsp_url="rtsp://192.0.2.60/live",
+        rtsp_sub="rtsp://192.0.2.60/live",
+        rtsp_main="rtsp://192.0.2.60/live",
+    )
+
+    class FakeDb:
+        def get_camera(self, camera_id):
+            return camera if camera_id == camera.id else None
+
+        def update_camera_status(self, camera_id, status):
+            return True
+
+    class FakeAlarmService:
+        pass
+
+    class CapturingEngine:
+        def add_camera(self, camera_id, stream_url, config, alert_callback=None, roi_update_callback=None):
+            captured["config"] = dict(config)
+            return True
+
+        def get_processor(self, camera_id):
+            return object()
+
+        def remove_camera(self, camera_id):
+            return True
+
+    service = CameraService(
+        FakeDb(),
+        FakeAlarmService(),
+        system_config=SystemConfig(
+            db_path=str(tmp_path / "monitor.db"),
+            model_path=str(tmp_path / "model.pt"),
+            use_gpu=False,
+            enable_voice=False,
+            enable_push=False,
+        ),
+    )
+    service._ai_engine = CapturingEngine()
+
+    result = service.start_analysis(camera.id)
+
+    assert result is True
+    assert captured["config"]["use_gpu"] is False
+
+
+def test_create_camera_generates_vendor_specific_rtsp_url(tmp_path):
+    db = DatabaseService(str(tmp_path / "monitor.db"))
+    alarms = AlarmService(db)
+    service = CameraService(db, alarms)
+
+    camera = service.create_camera(
+        name="大华摄像头",
+        ip="192.0.2.61",
+        camera_type=CameraType.DAHUA,
+        username="admin",
+        password="secret123",
+        room="A01",
+        location="rack-3",
+    )
+
+    assert "cam/realmonitor" in camera.rtsp_url
+    assert "subtype=1" in camera.rtsp_url

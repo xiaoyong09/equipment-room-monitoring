@@ -1,3 +1,7 @@
+param(
+    [switch]$IncludeOfflineBundle
+)
+
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
@@ -10,6 +14,7 @@ Push-Location (Join-Path $projectRoot 'frontend')
 try {
     npm ci
     npm run lint
+    npm run test:unit
     npm run build
 }
 finally {
@@ -17,3 +22,7 @@ finally {
 }
 
 python .\scripts\preflight_check.py
+
+if ($IncludeOfflineBundle) {
+    .\scripts\build_offline_release.ps1
+}

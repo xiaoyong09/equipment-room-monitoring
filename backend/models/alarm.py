@@ -27,6 +27,8 @@ class AlarmType(str, Enum):
     CAMERA_OFFLINE = "camera_offline"
     SENSOR_OFFLINE = "sensor_offline"
     GATEWAY_OFFLINE = "gateway_offline"
+    DISK_LOW = "disk_low"
+    SERVICE_ANOMALY = "service_anomaly"
 
     OTHER = "other"
 
@@ -189,6 +191,8 @@ class Alarm:
             AlarmType.CAMERA_OFFLINE.value: "摄像头离线",
             AlarmType.SENSOR_OFFLINE.value: "传感器离线",
             AlarmType.GATEWAY_OFFLINE.value: "网关离线",
+            AlarmType.DISK_LOW.value: "磁盘空间不足",
+            AlarmType.SERVICE_ANOMALY.value: "服务异常",
             AlarmType.OTHER.value: "其他报警",
         }
         return type_map.get(self.alarm_type.value, self.alarm_type.value)
@@ -353,4 +357,33 @@ def create_sensor_alarm(sensor, sensor_data, threshold_event: Dict[str, Any]) ->
         },
         trigger_value=sensor_data.value,
         threshold_value=threshold_value,
+    )
+
+
+def create_system_alarm(
+    alarm_type: AlarmType,
+    title: str,
+    description: str,
+    *,
+    source_id: str,
+    source_name: str,
+    room: str = "",
+    location: str = "",
+    level: AlarmLevel = AlarmLevel.ERROR,
+    data: Optional[Dict[str, Any]] = None,
+) -> Alarm:
+    occurred_at = datetime.now()
+    return Alarm(
+        id=f"system_{source_id}_{alarm_type.value}_{int(occurred_at.timestamp() * 1000)}",
+        alarm_type=alarm_type,
+        level=level,
+        title=title,
+        description=description,
+        source_type="system",
+        source_id=source_id,
+        source_name=source_name,
+        room=room,
+        location=location,
+        data=data or {},
+        occurred_at=occurred_at,
     )

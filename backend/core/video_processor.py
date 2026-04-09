@@ -64,6 +64,7 @@ class ProcessorConfig:
     confidence_threshold: float = 0.6
     motion_threshold: float = 0.1
     use_sub_stream: bool = True
+    use_gpu: bool = True
     detect_types: List[str] = field(default_factory=lambda: ["fire", "smoke", "water", "intrusion"])
     indicators: List[Dict] = field(default_factory=list)
     meters: List[Dict] = field(default_factory=list)
@@ -159,6 +160,10 @@ class VideoProcessor:
             "last_motion": None,
             "last_analyze": None,
             "uptime": 0,
+            "last_frame_at": None,
+            "last_analyze_at": None,
+            "last_successful_read_at": None,
+            "frame_read_failures": 0,
         }
 
         self._start_time = time.time()
@@ -172,7 +177,24 @@ class VideoProcessor:
         self._detection_confirmation_counts: Dict[str, int] = {}
         self._detection_recovery_counts: Dict[str, int] = {}
 
-    def load_model(self, model_path: str = "yolov8n.pt"):
+    def _get_capture_source(self):
+        stream_url = self.config.stream_url
+        if isinstance(stream_url, int):
+            return stream_url
+
+        normalized = str(stream_url or "").strip()
+        lowered = normalized.lower()
+        for prefix in ("local://", "webcam://", "camera://"):
+            if not lowered.startswith(prefix):
+                continue
+            index_text = normalized[len(prefix):].strip()
+            if index_text.isdigit():
+                return int(index_text)
+            break
+
+        return normalized
+
+    def load_model(self, model_path: str = "yolov8n.pt", use_gpu: bool = True):
         if not YOLO_AVAILABLE:
             logger.warning("ultralytics is not installed; falling back to mock detection.")
             return False
@@ -182,6 +204,9 @@ class VideoProcessor:
 
         try:
             self.model = YOLO(model_path)
+            if hasattr(self.model, "to"):
+                target_device = "cuda" if use_gpu and torch is not None and torch.cuda.is_available() else "cpu"
+                self.model.to(target_device)
             logger.info("Model loaded successfully: %s", model_path)
             return True
         except Exception as exc:
@@ -189,6 +214,9 @@ class VideoProcessor:
                 logger.warning("Retrying model load with torch weights_only compatibility fallback: %s", model_path)
                 try:
                     self.model = self._load_yolo_with_weights_compat(model_path)
+                    if hasattr(self.model, "to"):
+                        target_device = "cuda" if use_gpu and torch is not None and torch.cuda.is_available() else "cpu"
+                        self.model.to(target_device)
                     logger.info("Model loaded successfully after compatibility retry: %s", model_path)
                     return True
                 except Exception:
@@ -233,6 +261,7 @@ class VideoProcessor:
 
     def probe_stream(self, attempts: int = 2, delay: float = 0.2, timeout_seconds: float = 3.0) -> bool:
         result: Dict[str, bool] = {"value": False}
+        capture_source = self._get_capture_source()
 
         def worker():
             capture = cv2.VideoCapture()
@@ -244,7 +273,7 @@ class VideoProcessor:
                 if read_timeout is not None:
                     capture.set(read_timeout, 1500)
 
-                capture.open(self.config.stream_url)
+                capture.open(capture_source)
                 if not capture.isOpened():
                     result["value"] = False
                     return
@@ -657,6 +686,7 @@ class VideoProcessor:
                     detections = self._detect_with_onnx(processed_frame)
             self._last_analyze_time = current_time
             self._stats["frames_analyzed"] += 1
+            self._stats["last_analyze_at"] = datetime.now().isoformat()
 
         detections = self._filter_confirmed_ai_detections(detections)
 
@@ -693,26 +723,31 @@ class VideoProcessor:
         return result
 
     def _capture_loop(self):
+        capture_source = self._get_capture_source()
         while self.running:
             if not self._capture or not self._capture.isOpened():
-                self._capture = cv2.VideoCapture(self.config.stream_url)
+                self._capture = cv2.VideoCapture(capture_source)
                 if not self._capture.isOpened():
                     time.sleep(5)
                     continue
 
             ret, frame = self._capture.read()
             if not ret:
+                self._stats["frame_read_failures"] += 1
                 if self._is_local_file_stream():
                     rewound = self._capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
                     if not rewound:
                         self._capture.release()
-                        self._capture = cv2.VideoCapture(self.config.stream_url)
+                        self._capture = cv2.VideoCapture(capture_source)
                     continue
                 logger.warning("Camera frame read failed, retrying: %s", self.config.camera_id)
                 time.sleep(2)
                 continue
 
             self._stats["frames_read"] += 1
+            timestamp = datetime.now().isoformat()
+            self._stats["last_frame_at"] = timestamp
+            self._stats["last_successful_read_at"] = timestamp
             try:
                 self.process_frame(frame)
             except Exception:
@@ -747,6 +782,10 @@ class VideoProcessor:
             "model_loaded": self.model is not None,
             "critical_mode": self.config.critical_mode,
             "effective_analyze_interval": self._get_analyze_interval(),
+            "last_frame_at": self._stats.get("last_frame_at"),
+            "last_analyze_at": self._stats.get("last_analyze_at"),
+            "last_successful_read_at": self._stats.get("last_successful_read_at"),
+            "frame_read_failures": self._stats.get("frame_read_failures", 0),
         }
 
     def get_latest_roi_results(self) -> List[Dict]:
@@ -807,6 +846,7 @@ class AIEngine:
             confidence_threshold=config.get("confidence_threshold", 0.6),
             motion_threshold=config.get("motion_threshold", 0.1),
             use_sub_stream=config.get("use_sub_stream", True),
+            use_gpu=bool(config.get("use_gpu", True)),
             detect_types=config.get("detect_types", ["fire", "smoke", "water", "intrusion"]),
             indicators=list(config.get("indicators", [])),
             meters=list(config.get("meters", [])),
@@ -831,7 +871,11 @@ class AIEngine:
 
         model_path = config.get("model_path", "yolov8n.pt")
         has_roi_workload = bool(proc_config.indicators or proc_config.meters)
-        if not processor.load_model(model_path) and not has_roi_workload:
+        try:
+            model_loaded = processor.load_model(model_path, use_gpu=proc_config.use_gpu)
+        except TypeError:
+            model_loaded = processor.load_model(model_path)
+        if not model_loaded and not has_roi_workload:
             return False
         if not processor.model and has_roi_workload:
             logger.warning("Proceeding without model for ROI-only processing: %s", camera_id)

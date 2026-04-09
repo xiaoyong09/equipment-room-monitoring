@@ -9,6 +9,13 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 
+DEFAULT_ALARM_NOTE_TEMPLATES = [
+    {"key": "power_reset", "label": "断电重启", "note": "已执行断电重启并观察恢复情况。"},
+    {"key": "check_network", "label": "检查网络", "note": "已检查网络链路和交换机端口。"},
+    {"key": "onsite_confirmed", "label": "现场确认", "note": "现场已确认原因并完成处置。"},
+]
+
+
 def _parse_datetime(value: Any, fallback: datetime) -> datetime:
     if isinstance(value, datetime):
         return value
@@ -37,11 +44,28 @@ class SystemConfig:
     enable_voice: bool = True
     enable_push: bool = True
     alarm_cooldown: int = 60
+    alarm_ack_timeout_minutes: int = 30
 
     tts_enabled: bool = False
     voice_volume: float = 0.8
 
     push_webhook: str = ""
+    alarm_note_templates: List[Dict[str, str]] = field(default_factory=lambda: [dict(item) for item in DEFAULT_ALARM_NOTE_TEMPLATES])
+    camera_offline_after_seconds: int = 30
+    sensor_offline_after_seconds: int = 300
+    gateway_offline_after_seconds: int = 300
+    gateway_poll_interval_seconds: int = 30
+    disk_free_warning_gb: float = 5.0
+    operations_check_interval_seconds: int = 30
+    diagnostics_retention_count: int = 20
+    diagnostics_retention_days: int = 30
+    watchboard_page_size: int = 4
+    watchboard_rotation_seconds: int = 8
+    watchboard_priority_mode: str = "risk_first"
+    watchboard_group_mode: str = "all"
+    watchboard_filter_mode: str = "all"
+    watchboard_risk_type_filter: str = "all"
+    watchboard_saved_room: str = ""
 
     log_level: str = "INFO"
     log_path: str = "./logs"
@@ -73,9 +97,26 @@ class SystemConfig:
             "enable_voice": self.enable_voice,
             "enable_push": self.enable_push,
             "alarm_cooldown": self.alarm_cooldown,
+            "alarm_ack_timeout_minutes": self.alarm_ack_timeout_minutes,
             "tts_enabled": self.tts_enabled,
             "voice_volume": self.voice_volume,
             "push_webhook": self.push_webhook,
+            "alarm_note_templates": [dict(item) for item in self.alarm_note_templates],
+            "camera_offline_after_seconds": self.camera_offline_after_seconds,
+            "sensor_offline_after_seconds": self.sensor_offline_after_seconds,
+            "gateway_offline_after_seconds": self.gateway_offline_after_seconds,
+            "gateway_poll_interval_seconds": self.gateway_poll_interval_seconds,
+            "disk_free_warning_gb": self.disk_free_warning_gb,
+            "operations_check_interval_seconds": self.operations_check_interval_seconds,
+            "diagnostics_retention_count": self.diagnostics_retention_count,
+            "diagnostics_retention_days": self.diagnostics_retention_days,
+            "watchboard_page_size": self.watchboard_page_size,
+            "watchboard_rotation_seconds": self.watchboard_rotation_seconds,
+            "watchboard_priority_mode": self.watchboard_priority_mode,
+            "watchboard_group_mode": self.watchboard_group_mode,
+            "watchboard_filter_mode": self.watchboard_filter_mode,
+            "watchboard_risk_type_filter": self.watchboard_risk_type_filter,
+            "watchboard_saved_room": self.watchboard_saved_room,
             "log_level": self.log_level,
             "log_path": self.log_path,
             "log_max_mb": self.log_max_mb,
@@ -103,6 +144,7 @@ class SystemConfig:
         normalized["updated_at"] = _parse_datetime(normalized.get("updated_at"), now)
         normalized["cors_allowed_origins"] = list(normalized.get("cors_allowed_origins") or [])
         normalized["trusted_hosts"] = list(normalized.get("trusted_hosts") or [])
+        normalized["alarm_note_templates"] = [dict(item) for item in (normalized.get("alarm_note_templates") or DEFAULT_ALARM_NOTE_TEMPLATES)]
         allowed_fields = set(cls.__dataclass_fields__.keys())
         filtered = {key: value for key, value in normalized.items() if key in allowed_fields}
         return cls(**filtered)

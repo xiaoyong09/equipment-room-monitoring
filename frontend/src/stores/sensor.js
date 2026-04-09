@@ -28,6 +28,17 @@ export const useSensorStore = defineStore('sensor', () => {
     }
   }
 
+  async function bulkUpsert(items) {
+    try {
+      const result = await sensorApi.bulkUpsert(items)
+      await fetchSensors()
+      return result
+    } catch (error) {
+      console.error('批量导入传感器失败:', error)
+      throw error
+    }
+  }
+
   async function updateSensor(id, data) {
     try {
       const sensor = await sensorApi.update(id, data)
@@ -61,13 +72,26 @@ export const useSensorStore = defineStore('sensor', () => {
     }
   }
 
+  async function bulkUpdateThresholds(ids, patch) {
+    try {
+      const result = await sensorApi.bulkUpdateThresholds(ids, patch)
+      await fetchSensors()
+      return result
+    } catch (error) {
+      console.error('批量修改阈值失败:', error)
+      throw error
+    }
+  }
+
   return {
     sensors,
     loading,
     fetchSensors,
     createSensor,
+    bulkUpsert,
     updateSensor,
     deleteSensor,
-    getHistory
+    getHistory,
+    bulkUpdateThresholds
   }
 })

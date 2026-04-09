@@ -39,6 +39,7 @@ logs/
 .worktrees/
 backups/
 config/system.json
+secrets/
 deploy/output/
 
 # Node

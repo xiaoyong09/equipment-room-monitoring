@@ -73,5 +73,6 @@ def test_auth_protects_api_and_allows_login(tmp_path, monkeypatch):
     main.camera_service = None
     main.sensor_service = None
     main.voice_service = None
+    main.push_service = None
     main.config = None
     main.manager.active_connections.clear()

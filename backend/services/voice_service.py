@@ -43,6 +43,17 @@ class VoiceService:
         
         if enabled:
             self._init_tts()
+
+    def configure(self, enabled=None, volume=None):
+        if volume is not None:
+            self.set_volume(volume)
+
+        if enabled is None or bool(enabled) == self.enabled:
+            return
+
+        self.enabled = bool(enabled)
+        if self.enabled and self._tts_engine is None:
+            self._init_tts()
     
     def _init_tts(self):
         """初始化TTS引擎"""

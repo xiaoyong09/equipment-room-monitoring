@@ -8,6 +8,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$WarningPreference = 'SilentlyContinue'
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [Console]::OutputEncoding
+$env:PYTHONIOENCODING = 'utf-8'
 
 function Wait-ServiceState {
     param(
@@ -75,6 +80,7 @@ $backup = $null
 $restore = $null
 $configPath = $null
 $frontendDist = $null
+$result = $null
 
 try {
     $backup = python .\scripts\backup_runtime_state.py --include-model --include-frontend | ConvertFrom-Json
@@ -82,7 +88,7 @@ try {
 
     $configPath = $restore.restored_paths.config
     $frontendDist = $restore.restored_paths.frontend_dist
-    $config = Get-Content -Path $configPath -Raw | ConvertFrom-Json
+    $config = Get-Content -Path $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
     $config.host = '127.0.0.1'
     $config.port = $Port
@@ -96,7 +102,7 @@ try {
         -Description 'WinSW validation service for formal delivery smoke test' `
         -WinSWExePath $WinSWExePath `
         -ConfigPath $configPath `
-        -FrontendDist $frontendDist
+        -FrontendDist $frontendDist | Out-Null
 
     $service = Wait-ServiceState -Name $ServiceName -DesiredStatus 'Running' -Seconds $TimeoutSeconds
     $readyUrl = "http://127.0.0.1:$Port/api/health/ready"
@@ -141,7 +147,7 @@ try {
     Wait-ServiceState -Name $ServiceName -DesiredStatus 'Running' -Seconds 60 | Out-Null
     $postRestartReady = Wait-HttpReady -Url $readyUrl -Seconds $TimeoutSeconds
 
-    [pscustomobject]@{
+    $result = [pscustomobject]@{
         backup_dir = $backup.backup_dir
         restore_root = $restore.restore_root
         config_path = $configPath
@@ -156,12 +162,12 @@ try {
         auth_checked = $authChecked
         protected_api_ok = $protectedApiOk
         winsw_exe = (Resolve-Path $WinSWExePath).Path
-    } | ConvertTo-Json -Depth 4
+    }
 }
 finally {
     if (Test-Path $serviceExe) {
         try {
-            powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\uninstall_windows_service.ps1 -ServiceName $ServiceName
+            powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\uninstall_windows_service.ps1 -ServiceName $ServiceName | Out-Null
         }
         catch {
         }
@@ -205,4 +211,8 @@ finally {
             }
         }
     }
+}
+
+if ($result) {
+    $result | ConvertTo-Json -Depth 4
 }

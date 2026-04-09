@@ -29,6 +29,17 @@ export const useCameraStore = defineStore('camera', () => {
     }
   }
 
+  async function bulkUpsert(items) {
+    try {
+      const result = await cameraApi.bulkUpsert(items)
+      await fetchCameras()
+      return result
+    } catch (error) {
+      console.error('批量导入摄像头失败:', error)
+      throw error
+    }
+  }
+
   async function updateCamera(id, data) {
     try {
       const camera = await cameraApi.update(id, data)
@@ -66,6 +77,17 @@ export const useCameraStore = defineStore('camera', () => {
     }
   }
 
+  async function bulkStartAnalysis(ids) {
+    try {
+      const result = await cameraApi.bulkStartAnalysis(ids)
+      await fetchCameras()
+      return result
+    } catch (error) {
+      console.error('批量启动分析失败:', error)
+      throw error
+    }
+  }
+
   async function stopAnalysis(id) {
     try {
       await cameraApi.stopAnalysis(id)
@@ -79,15 +101,29 @@ export const useCameraStore = defineStore('camera', () => {
     }
   }
 
+  async function bulkStopAnalysis(ids) {
+    try {
+      const result = await cameraApi.bulkStopAnalysis(ids)
+      await fetchCameras()
+      return result
+    } catch (error) {
+      console.error('批量停止分析失败:', error)
+      throw error
+    }
+  }
+
   return {
     cameras,
     loading,
     currentCamera,
     fetchCameras,
     createCamera,
+    bulkUpsert,
     updateCamera,
     deleteCamera,
     startAnalysis,
-    stopAnalysis
+    stopAnalysis,
+    bulkStartAnalysis,
+    bulkStopAnalysis
   }
 })

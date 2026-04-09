@@ -94,6 +94,7 @@ class DatabaseService:
                     critical_high REAL,
                     status TEXT DEFAULT 'offline',
                     current_value REAL,
+                    last_value_time TEXT,
                     gateway_id TEXT DEFAULT '',
                     battery_level INTEGER DEFAULT 100,
                     created_at TEXT,
@@ -107,10 +108,20 @@ class DatabaseService:
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
                     device_type TEXT DEFAULT 'lora',
+                    protocol_type TEXT DEFAULT 'http-json',
+                    protocol_config TEXT DEFAULT '{}',
                     ip TEXT DEFAULT '',
                     mac TEXT DEFAULT '',
                     status TEXT DEFAULT 'offline',
                     room TEXT DEFAULT '',
+                    last_seen TEXT,
+                    last_poll_at TEXT,
+                    last_poll_status TEXT DEFAULT '',
+                    last_poll_message TEXT DEFAULT '',
+                    consecutive_poll_failures INTEGER DEFAULT 0,
+                    last_connection_test_at TEXT,
+                    last_connection_test_status TEXT DEFAULT '',
+                    last_connection_test_message TEXT DEFAULT '',
                     created_at TEXT
                 )
             """)
@@ -156,6 +167,18 @@ class DatabaseService:
                     FOREIGN KEY (sensor_id) REFERENCES sensors(id)
                 )
             """)
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS gateway_poll_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    gateway_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    message TEXT DEFAULT '',
+                    payload TEXT DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                )
+            """)
             
             # 创建索引
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_cameras_room ON cameras(room)")
@@ -165,6 +188,9 @@ class DatabaseService:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_alarms_source ON alarms(source_id)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_alarms_occurred ON alarms(occurred_at)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_sensor_data ON sensor_data_history(sensor_id, timestamp)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_gateway_poll_events_gateway ON gateway_poll_events(gateway_id, created_at)")
+            self._ensure_sensor_table_columns(cursor)
+            self._ensure_gateway_table_columns(cursor)
 
     def _ensure_camera_table_columns(self, cursor: sqlite3.Cursor) -> None:
         cursor.execute("PRAGMA table_info(cameras)")
@@ -178,8 +204,232 @@ class DatabaseService:
             if column_name in existing_columns:
                 continue
             cursor.execute(f"ALTER TABLE cameras ADD COLUMN {column_name} {column_definition}")
+
+    def _ensure_sensor_table_columns(self, cursor: sqlite3.Cursor) -> None:
+        cursor.execute("PRAGMA table_info(sensors)")
+        existing_columns = {row[1] for row in cursor.fetchall()}
+        required_columns = {
+            "last_value_time": "TEXT",
+        }
+
+        for column_name, column_definition in required_columns.items():
+            if column_name in existing_columns:
+                continue
+            cursor.execute(f"ALTER TABLE sensors ADD COLUMN {column_name} {column_definition}")
+
+    def _ensure_gateway_table_columns(self, cursor: sqlite3.Cursor) -> None:
+        cursor.execute("PRAGMA table_info(gateways)")
+        existing_columns = {row[1] for row in cursor.fetchall()}
+        required_columns = {
+            "last_seen": "TEXT",
+            "protocol_type": "TEXT DEFAULT 'http-json'",
+            "protocol_config": "TEXT DEFAULT '{}'",
+            "last_poll_at": "TEXT",
+            "last_poll_status": "TEXT DEFAULT ''",
+            "last_poll_message": "TEXT DEFAULT ''",
+            "consecutive_poll_failures": "INTEGER DEFAULT 0",
+            "last_connection_test_at": "TEXT",
+            "last_connection_test_status": "TEXT DEFAULT ''",
+            "last_connection_test_message": "TEXT DEFAULT ''",
+        }
+
+        for column_name, column_definition in required_columns.items():
+            if column_name in existing_columns:
+                continue
+            cursor.execute(f"ALTER TABLE gateways ADD COLUMN {column_name} {column_definition}")
+
+    # ==================== 网关操作 ====================
+
+    def save_gateway(self, gateway: SensorGateway) -> bool:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO gateways
+                (id, name, device_type, protocol_type, protocol_config, ip, mac, status, room, last_seen,
+                 last_poll_at, last_poll_status, last_poll_message, consecutive_poll_failures,
+                 last_connection_test_at, last_connection_test_status, last_connection_test_message, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    gateway.id,
+                    gateway.name,
+                    gateway.device_type,
+                    gateway.protocol_type,
+                    json.dumps(gateway.protocol_config, ensure_ascii=False),
+                    gateway.ip,
+                    gateway.mac,
+                    gateway.status,
+                    gateway.room,
+                    gateway.last_seen.isoformat() if gateway.last_seen else None,
+                    gateway.last_poll_at.isoformat() if gateway.last_poll_at else None,
+                    gateway.last_poll_status,
+                    gateway.last_poll_message,
+                    gateway.consecutive_poll_failures,
+                    gateway.last_connection_test_at.isoformat() if gateway.last_connection_test_at else None,
+                    gateway.last_connection_test_status,
+                    gateway.last_connection_test_message,
+                    gateway.created_at.isoformat(),
+                ),
+            )
+            return True
+
+    def get_gateway(self, gateway_id: str) -> Optional[SensorGateway]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM gateways WHERE id = ?", (gateway_id,))
+            row = cursor.fetchone()
+            if row:
+                return self._row_to_gateway(row)
+        return None
+
+    def get_gateway_by_name(self, name: str) -> Optional[SensorGateway]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM gateways WHERE name = ?", (name,))
+            row = cursor.fetchone()
+            if row:
+                return self._row_to_gateway(row)
+        return None
+
+    def get_all_gateways(self) -> List[SensorGateway]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM gateways ORDER BY name")
+            return [self._row_to_gateway(row) for row in cursor.fetchall()]
+
+    def delete_gateway(self, gateway_id: str) -> bool:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM gateways WHERE id = ?", (gateway_id,))
+            return cursor.rowcount > 0
+
+    def get_sensor_by_device_serial(self, device_serial: str) -> Optional[Sensor]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM sensors WHERE device_serial = ?", (device_serial,))
+            row = cursor.fetchone()
+            if row:
+                return self._row_to_sensor(row)
+        return None
+
+    def save_gateway_poll_event(self, gateway_id: str, event_type: str, status: str, message: str = "", payload: Optional[Dict[str, Any]] = None) -> bool:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO gateway_poll_events (gateway_id, event_type, status, message, payload, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    gateway_id,
+                    event_type,
+                    status,
+                    message,
+                    json.dumps(payload or {}, ensure_ascii=False),
+                    datetime.now().isoformat(),
+                ),
+            )
+            return True
+
+    def get_gateway_poll_events(
+        self,
+        gateway_id: str,
+        page: int = 1,
+        page_size: int = 20,
+        event_type: Optional[str] = None,
+        status: Optional[str] = None,
+        time_from: Optional[str] = None,
+        time_to: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        filters = ["gateway_id = ?"]
+        params: List[Any] = [gateway_id]
+
+        if event_type:
+            filters.append("event_type = ?")
+            params.append(event_type)
+        if status:
+            filters.append("status = ?")
+            params.append(status)
+        if time_from:
+            filters.append("created_at >= ?")
+            params.append(time_from)
+        if time_to:
+            filters.append("created_at <= ?")
+            params.append(time_to)
+
+        where_clause = " AND ".join(filters)
+        safe_page = max(1, int(page or 1))
+        safe_page_size = max(1, min(200, int(page_size or 20)))
+        offset = (safe_page - 1) * safe_page_size
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                f"""
+                SELECT COUNT(*)
+                FROM gateway_poll_events
+                WHERE {where_clause}
+                """,
+                tuple(params),
+            )
+            total = int(cursor.fetchone()[0])
+            cursor.execute(
+                f"""
+                SELECT gateway_id, event_type, status, message, payload, created_at
+                FROM gateway_poll_events
+                WHERE {where_clause}
+                ORDER BY created_at DESC
+                LIMIT ? OFFSET ?
+                """,
+                tuple(params + [safe_page_size, offset]),
+            )
+            items = [
+                {
+                    "gateway_id": row["gateway_id"],
+                    "event_type": row["event_type"],
+                    "status": row["status"],
+                    "message": row["message"],
+                    "payload": json.loads(row["payload"] or "{}"),
+                    "created_at": row["created_at"],
+                }
+                for row in cursor.fetchall()
+            ]
+            return {
+                "items": items,
+                "total": total,
+                "page": safe_page,
+                "page_size": safe_page_size,
+            }
+
+    def get_gateway_poll_event_summary(self, gateway_id: str) -> Dict[str, int]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS success_count,
+                    SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS error_count
+                FROM gateway_poll_events
+                WHERE gateway_id = ?
+                """,
+                (gateway_id,),
+            )
+            row = cursor.fetchone()
+            return {
+                "total": int(row["total"] or 0),
+                "success": int(row["success_count"] or 0),
+                "error": int(row["error_count"] or 0),
+            }
     
     # ==================== 摄像头操作 ====================
+
+    @staticmethod
+    def _serialize_runtime_item(item):
+        if isinstance(item, dict):
+            return dict(item)
+        return dict(getattr(item, "__dict__", {}))
     
     def save_camera(self, camera: Camera) -> bool:
         """保存摄像头"""
@@ -197,9 +447,9 @@ class DatabaseService:
                 camera.location, camera.room, camera.floor, camera.status.value, camera.is_enabled,
                 camera.manufacturer, camera.model,
                 json.dumps(camera.config.__dict__, default=str),
-                json.dumps([r.__dict__ for r in camera.rois], default=str),
-                json.dumps([i.__dict__ for i in camera.indicators], default=str),
-                json.dumps([m.__dict__ for m in camera.meters], default=str),
+                json.dumps([self._serialize_runtime_item(r) for r in camera.rois], default=str),
+                json.dumps([self._serialize_runtime_item(i) for i in camera.indicators], default=str),
+                json.dumps([self._serialize_runtime_item(m) for m in camera.meters], default=str),
                 camera.created_at.isoformat(), datetime.now().isoformat()
             ))
             return True
@@ -295,14 +545,16 @@ class DatabaseService:
             cursor.execute("""
                 INSERT OR REPLACE INTO sensors 
                 (id, name, sensor_type, device_serial, location, room, unit, min_value, max_value,
-                 warning_low, warning_high, critical_low, critical_high, status, current_value,
+                 warning_low, warning_high, critical_low, critical_high, status, current_value, last_value_time,
                  gateway_id, battery_level, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 sensor.id, sensor.name, sensor.sensor_type.value, sensor.device_serial,
                 sensor.location, sensor.room, sensor.unit, sensor.min_value, sensor.max_value,
                 sensor.warning_low, sensor.warning_high, sensor.critical_low, sensor.critical_high,
-                sensor.status.value, sensor.current_value, sensor.gateway_id, sensor.battery_level,
+                sensor.status.value, sensor.current_value,
+                sensor.last_value_time.isoformat() if sensor.last_value_time else None,
+                sensor.gateway_id, sensor.battery_level,
                 sensor.created_at.isoformat(), datetime.now().isoformat()
             ))
             return True
@@ -363,8 +615,32 @@ class DatabaseService:
             critical_high=data.get('critical_high'),
             status=SensorStatus(data.get('status', 'offline')),
             current_value=data.get('current_value'),
+            last_value_time=datetime.fromisoformat(data['last_value_time']) if data.get('last_value_time') else None,
             gateway_id=data.get('gateway_id', ''),
             battery_level=data.get('battery_level', 100)
+        )
+
+    def _row_to_gateway(self, row: sqlite3.Row) -> SensorGateway:
+        data = dict(row)
+        return SensorGateway(
+            id=data["id"],
+            name=data["name"],
+            device_type=data.get("device_type", "lora"),
+            protocol_type=data.get("protocol_type", "http-json"),
+            protocol_config=json.loads(data.get("protocol_config", "{}") or "{}"),
+            ip=data.get("ip", ""),
+            mac=data.get("mac", ""),
+            status=data.get("status", "offline"),
+            room=data.get("room", ""),
+            last_seen=datetime.fromisoformat(data["last_seen"]) if data.get("last_seen") else None,
+            last_poll_at=datetime.fromisoformat(data["last_poll_at"]) if data.get("last_poll_at") else None,
+            last_poll_status=data.get("last_poll_status", ""),
+            last_poll_message=data.get("last_poll_message", ""),
+            consecutive_poll_failures=int(data.get("consecutive_poll_failures", 0) or 0),
+            last_connection_test_at=datetime.fromisoformat(data["last_connection_test_at"]) if data.get("last_connection_test_at") else None,
+            last_connection_test_status=data.get("last_connection_test_status", ""),
+            last_connection_test_message=data.get("last_connection_test_message", ""),
+            created_at=datetime.fromisoformat(data["created_at"]) if data.get("created_at") else datetime.now(),
         )
     
     # ==================== 报警操作 ====================

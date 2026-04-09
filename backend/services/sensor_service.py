@@ -8,6 +8,7 @@ from datetime import datetime
 
 from ..models.sensor import Sensor, SensorType, SensorData, SensorStatus
 from ..models.alarm import create_sensor_alarm, AlarmType
+from ..models.config import SystemConfig
 from .database import DatabaseService
 from .alarm_service import AlarmService
 
@@ -15,9 +16,15 @@ from .alarm_service import AlarmService
 class SensorService:
     """传感器服务"""
     
-    def __init__(self, db: DatabaseService, alarm_service: AlarmService):
+    def __init__(
+        self,
+        db: DatabaseService,
+        alarm_service: AlarmService,
+        system_config: Optional[SystemConfig] = None,
+    ):
         self.db = db
         self.alarm_service = alarm_service
+        self.system_config = system_config or SystemConfig()
     
     def create_sensor(
         self,
@@ -111,7 +118,8 @@ class SensorService:
                 threshold_event
             )
             
-            if self.alarm_service.create_alarm(alarm, cooldown=300):  # 5分钟冷却
+            cooldown = max(0, int(getattr(self.system_config, 'alarm_cooldown', 300) or 0))
+            if self.alarm_service.create_alarm(alarm, cooldown=cooldown):
                 return alarm.to_dict()
         
         return None
@@ -169,6 +177,48 @@ class SensorService:
             'avg': sum(values) / len(values),
             'latest': values[0]
         }
+
+    def bulk_update_thresholds(self, sensor_ids: List[str], patch: Dict) -> Dict[str, int]:
+        updated = 0
+        for sensor_id in sensor_ids:
+            sensor = self.db.get_sensor(sensor_id)
+            if not sensor:
+                continue
+            for key, value in patch.items():
+                if hasattr(sensor, key):
+                    setattr(sensor, key, value)
+            self.db.save_sensor(sensor)
+            updated += 1
+        return {"requested": len(sensor_ids), "updated": updated}
+
+    def bulk_upsert(self, items: List[Dict]) -> Dict[str, int]:
+        created = 0
+        updated = 0
+        for item in items or []:
+            sensor_id = str(item.get("id", "")).strip()
+            existing = self.db.get_sensor(sensor_id) if sensor_id else None
+            if existing:
+                for key, value in item.items():
+                    if hasattr(existing, key):
+                        setattr(existing, key, value)
+                self.db.save_sensor(existing)
+                updated += 1
+                continue
+            self.create_sensor(
+                name=item.get("name", ""),
+                sensor_type=SensorType(item.get("sensor_type", SensorType.OTHER.value)),
+                device_serial=item.get("device_serial", ""),
+                room=item.get("room", ""),
+                location=item.get("location", ""),
+                unit=item.get("unit", ""),
+                warning_low=item.get("warning_low"),
+                warning_high=item.get("warning_high"),
+                critical_low=item.get("critical_low"),
+                critical_high=item.get("critical_high"),
+                gateway_id=item.get("gateway_id", ""),
+            )
+            created += 1
+        return {"requested": len(items or []), "created": created, "updated": updated}
     
     def set_status_offline(self, sensor_id: str):
         """设置传感器离线"""

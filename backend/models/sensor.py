@@ -193,11 +193,20 @@ class SensorGateway:
     id: str
     name: str
     device_type: str  # lora, nb-iot
+    protocol_type: str = "http-json"
+    protocol_config: Dict[str, Any] = field(default_factory=dict)
     ip: str = ""
     mac: str = ""
     status: str = "offline"
     room: str = ""
     last_seen: Optional[datetime] = None
+    last_poll_at: Optional[datetime] = None
+    last_poll_status: str = ""
+    last_poll_message: str = ""
+    consecutive_poll_failures: int = 0
+    last_connection_test_at: Optional[datetime] = None
+    last_connection_test_status: str = ""
+    last_connection_test_message: str = ""
     created_at: datetime = field(default_factory=datetime.now)
     
     def to_dict(self) -> dict:
@@ -205,10 +214,19 @@ class SensorGateway:
             'id': self.id,
             'name': self.name,
             'device_type': self.device_type,
+            'protocol_type': self.protocol_type,
+            'protocol_config': self.protocol_config,
             'ip': self.ip,
             'mac': self.mac,
             'status': self.status,
             'room': self.room,
             'last_seen': self.last_seen.isoformat() if self.last_seen else None,
+            'last_poll_at': self.last_poll_at.isoformat() if self.last_poll_at else None,
+            'last_poll_status': self.last_poll_status,
+            'last_poll_message': self.last_poll_message,
+            'consecutive_poll_failures': self.consecutive_poll_failures,
+            'last_connection_test_at': self.last_connection_test_at.isoformat() if self.last_connection_test_at else None,
+            'last_connection_test_status': self.last_connection_test_status,
+            'last_connection_test_message': self.last_connection_test_message,
             'created_at': self.created_at.isoformat()
         }

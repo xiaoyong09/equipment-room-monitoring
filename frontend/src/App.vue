@@ -29,6 +29,10 @@
           <el-icon><Setting /></el-icon>
           <span>系统设置</span>
         </el-menu-item>
+        <el-menu-item index="/watchboard">
+          <el-icon><Monitor /></el-icon>
+          <span>值守大屏</span>
+        </el-menu-item>
       </el-menu>
     </el-aside>
 
@@ -247,5 +251,32 @@ onUnmounted(() => {
 .main-content {
   background: #f5f7fa;
   padding: 20px;
+}
+
+@media (max-width: 900px) {
+  .app-container {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    width: 100% !important;
+  }
+
+  .header {
+    padding: 12px;
+    height: auto;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .header-left,
+  .header-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .main-content {
+    padding: 12px;
+  }
 }
 </style>

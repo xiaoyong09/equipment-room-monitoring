@@ -291,7 +291,7 @@ class StreamFactory:
             device_type: 设备类型 (hikvision, ezviz, dahua, uniview)
             **kwargs: 设备参数
         """
-        adapter = cls.get_adapter(device_type)
+        device_type = str(device_type).lower()
         
         if device_type == 'hikvision':
             return HikvisionAdapter.get_rtsp_url(
@@ -302,6 +302,7 @@ class StreamFactory:
                 kwargs.get('stream_type', 'sub')
             )
         elif device_type == 'ezviz':
+            adapter = cls.get_adapter(device_type)
             if 'local' in kwargs and kwargs['local']:
                 return EzvizAdapter.get_local_rtsp_url(
                     kwargs.get('ip'),

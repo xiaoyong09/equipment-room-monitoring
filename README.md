@@ -97,6 +97,16 @@ config/system.json
 python .\scripts\generate_auth_password_hash.py "<new-password>"
 ```
 
+现场首次初始化推荐直接执行：
+
+```powershell
+python .\scripts\bootstrap_runtime_security.py `
+  --username admin `
+  --password "<strong-password>" `
+  --trusted-host 127.0.0.1 `
+  --trusted-host localhost
+```
+
 ## 启动方式
 
 直接启动：
@@ -144,6 +154,28 @@ npm run build
 .\scripts\build_release.ps1
 ```
 
+生成离线交付包：
+
+```powershell
+.\scripts\build_offline_release.ps1
+```
+
+生成校验并附带离线交付包：
+
+```powershell
+.\scripts\build_release.ps1 -IncludeOfflineBundle
+```
+
+现场自动验收：
+
+```powershell
+.\scripts\run_site_acceptance.ps1 `
+  -BaseUrl http://127.0.0.1:8000 `
+  -AuthPassword <现场管理员密码> `
+  -RunVoiceTest `
+  -RunRestoreSmoke
+```
+
 单独执行关键验证：
 
 ```powershell
@@ -181,6 +213,16 @@ python .\scripts\restore_runtime_state.py .\backups\monitor-backup-YYYYMMDD-HHMM
 ```powershell
 .\scripts\smoke_restored_runtime.ps1 -AuthPassword <bootstrap-password>
 ```
+
+## 离线安装
+
+离线交付包生成后，现场可在解压目录内执行：
+
+```powershell
+.\scripts\install_offline_release.ps1 -TargetRoot C:\deploy\monitor
+```
+
+安装完成后，再执行 `bootstrap_runtime_security.py` 初始化现场账号、密码哈希和会话密钥。
 
 ## Windows 服务化
 

@@ -46,6 +46,7 @@ def test_lifespan_respects_tts_enabled_flag(tmp_path, monkeypatch):
     main.camera_service = None
     main.sensor_service = None
     main.voice_service = None
+    main.push_service = None
     main.config = None
     main.manager.active_connections.clear()
 
@@ -89,5 +90,6 @@ def test_lifespan_reconciles_stale_analyzing_camera_status(tmp_path, monkeypatch
     main.camera_service = None
     main.sensor_service = None
     main.voice_service = None
+    main.push_service = None
     main.config = None
     main.manager.active_connections.clear()

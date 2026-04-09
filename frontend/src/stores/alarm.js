@@ -98,6 +98,11 @@ export const useAlarmStore = defineStore('alarm', () => {
       if (alarm) {
         alarm.status = 'handling'
         alarm.handler = data.handler
+        alarm.workflow = {
+          ...(alarm.workflow || {}),
+          acknowledged_by: data.handler,
+          acknowledged_at: new Date().toISOString()
+        }
         removeAlarm(pendingAlarms.value, id)
         upsertAlarm(activeAlarms.value, alarm)
       }
@@ -154,6 +159,43 @@ export const useAlarmStore = defineStore('alarm', () => {
     }
   }
 
+  async function assignAlarm(id, data) {
+    try {
+      await alarmApi.assign(id, data)
+      const alarm = alarms.value.find(item => item.id === id)
+      if (alarm) {
+        alarm.handler = data.assignee
+        alarm.workflow = {
+          ...(alarm.workflow || {}),
+          assigned_to: data.assignee,
+          assigned_by: data.assigned_by,
+          due_at: data.due_at || null,
+          is_overdue: false
+        }
+      }
+    } catch (error) {
+      console.error('转派报警失败:', error)
+      throw error
+    }
+  }
+
+  async function applyNoteTemplate(id, data) {
+    try {
+      await alarmApi.applyNoteTemplate(id, data)
+      const alarm = alarms.value.find(item => item.id === id)
+      if (alarm) {
+        alarm.handle_note = data.note
+        alarm.workflow = {
+          ...(alarm.workflow || {}),
+          note_template_key: data.template_key
+        }
+      }
+    } catch (error) {
+      console.error('应用备注模板失败:', error)
+      throw error
+    }
+  }
+
   async function fetchStats(days = 30) {
     try {
       stats.value = await alarmApi.getStats(days)
@@ -188,6 +230,8 @@ export const useAlarmStore = defineStore('alarm', () => {
     resolveAlarm,
     closeAlarm,
     ignoreAlarm,
+    assignAlarm,
+    applyNoteTemplate,
     fetchStats,
     addAlarm,
     applyRealtimeEvent

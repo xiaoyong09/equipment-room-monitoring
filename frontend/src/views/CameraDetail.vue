@@ -13,6 +13,7 @@
         <el-button @click="refreshDetail">刷新</el-button>
         <el-button v-if="camera.status !== 'analyzing'" type="success" @click="startAnalysis">启动分析</el-button>
         <el-button v-else type="warning" @click="stopAnalysis">停止分析</el-button>
+        <el-button @click="openCopyDialog">批量复制 ROI</el-button>
       </div>
     </div>
 
@@ -53,7 +54,7 @@
                 />
               </div>
             </div>
-            <el-empty v-else description="暂无快照，请先启动分析" />
+            <el-empty v-else :description="snapshotEmptyText" />
           </div>
         </div>
 
@@ -124,6 +125,42 @@
             <el-descriptions-item label="关键模式">{{ stats?.critical_mode ? '开启' : '关闭' }}</el-descriptions-item>
             <el-descriptions-item label="分析间隔">{{ formatInterval(stats?.effective_analyze_interval) }}</el-descriptions-item>
           </el-descriptions>
+        </div>
+
+        <div class="chart-container" style="margin-top: 20px;">
+          <div class="chart-title">ROI 草稿试跑</div>
+          <el-form label-width="120px">
+            <el-form-item label="试跑时长(秒)">
+              <el-input-number v-model="previewDuration" :min="15" :max="300" :step="15" />
+            </el-form-item>
+            <el-form-item label="当前状态">
+              <div class="preview-status">
+                <el-tag :type="previewState?.preview_active ? 'warning' : 'info'">
+                  {{ previewState?.preview_active ? '试跑中' : '未试跑' }}
+                </el-tag>
+                <span v-if="previewState?.expires_at" class="preview-status__meta">结束时间 {{ formatTime(previewState.expires_at) }}</span>
+              </div>
+            </el-form-item>
+            <el-form-item>
+              <el-button type="warning" @click="startPreview">试跑草稿</el-button>
+              <el-button :disabled="!previewState?.preview_active" @click="clearPreview">结束试跑</el-button>
+            </el-form-item>
+          </el-form>
+
+          <div class="debug-summary">
+            <div class="debug-summary__item">
+              <div class="debug-summary__label">异常 ROI</div>
+              <div class="debug-summary__value">{{ roiDebugSummary.abnormalCount }}</div>
+            </div>
+            <div class="debug-summary__item">
+              <div class="debug-summary__label">预警 / 严重</div>
+              <div class="debug-summary__value">{{ roiDebugSummary.warningCount }} / {{ roiDebugSummary.criticalCount }}</div>
+            </div>
+            <div class="debug-summary__item">
+              <div class="debug-summary__label">质量异常</div>
+              <div class="debug-summary__value">{{ roiDebugSummary.qualityIssueCount }}</div>
+            </div>
+          </div>
         </div>
 
         <div class="chart-container" style="margin-top: 20px;">
@@ -208,6 +245,19 @@
         </div>
       </el-col>
     </el-row>
+
+    <el-dialog v-model="copyDialogVisible" title="批量复制 ROI" width="480px">
+      <div class="copy-dialog__hint">选择目标摄像头后，将把当前摄像头的 ROI 配置复制过去。</div>
+      <el-checkbox-group v-model="copyTargetIds" class="copy-dialog__list">
+        <el-checkbox v-for="item in copyCandidates" :key="item.id" :label="item.id">
+          {{ item.name }} / {{ item.room || '-' }}
+        </el-checkbox>
+      </el-checkbox-group>
+      <template #footer>
+        <el-button @click="copyDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitCopy">复制</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -220,6 +270,8 @@ import {
   ElDescriptions,
   ElDescriptionsItem,
   ElEmpty,
+  ElCheckbox,
+  ElCheckboxGroup,
   ElForm,
   ElFormItem,
   ElIcon,
@@ -245,6 +297,7 @@ import {
   shouldFetchCameraRuntime,
   sortRoiResults
 } from '@/utils/roiRealtime'
+import { getCameraSnapshotEmptyText } from '@/utils/watchboardStatusPoster'
 
 const route = useRoute()
 
@@ -265,6 +318,15 @@ const liveAvailability = ref({
   snapshotUnavailable: false,
   statsUnavailable: false
 })
+const snapshotEmptyText = computed(() => getCameraSnapshotEmptyText({
+  status: camera.value?.status,
+  snapshotUnavailable: liveAvailability.value.snapshotUnavailable
+}))
+const previewDuration = ref(90)
+const previewState = ref(null)
+const copyDialogVisible = ref(false)
+const copyTargetIds = ref([])
+const copyCandidates = ref([])
 
 let snapshotTimer = null
 let runtimeTimer = null
@@ -322,6 +384,16 @@ const roiResultSections = computed(() => {
     ...section,
     items: sortRoiResults(section.items)
   }))
+})
+
+const roiDebugSummary = computed(() => {
+  const items = roiResults.value || []
+  return {
+    abnormalCount: items.filter(item => item.is_abnormal).length,
+    warningCount: items.filter(item => item.severity === 'warning').length,
+    criticalCount: items.filter(item => ['error', 'critical'].includes(item.severity)).length,
+    qualityIssueCount: items.filter(item => item.quality_ok === false).length
+  }
 })
 
 function buildDefaultReliabilityConfig() {
@@ -630,9 +702,28 @@ async function loadRoiResults(options = {}) {
   }
 }
 
+async function loadPreviewState(options = {}) {
+  try {
+    const response = await cameraApi.getRoiPreview(route.params.id, { skipErrorLog: Boolean(options.silent) })
+    previewState.value = response?.preview || null
+  } catch (error) {
+    previewState.value = null
+    if (isCameraDetailNotFoundError(error)) {
+      return
+    }
+    throw error
+  }
+}
+
 async function loadSnapshot(options = {}) {
   try {
     const snapshot = await cameraApi.getSnapshot(route.params.id, { skipErrorLog: Boolean(options.silent) })
+    if (snapshot?.available === false) {
+      snapshotSrc.value = ''
+      liveAvailability.value.snapshotUnavailable = true
+      syncLiveTimers()
+      return
+    }
     snapshotSrc.value = snapshot?.image ? `data:image/jpeg;base64,${snapshot.image}` : ''
     liveAvailability.value.snapshotUnavailable = false
   } catch (error) {
@@ -650,7 +741,10 @@ async function refreshDetail() {
   try {
     resetLiveAvailability()
     await loadCamera()
-    await loadRoiResults({ silent: true })
+    await Promise.all([
+      loadRoiResults({ silent: true }),
+      loadPreviewState({ silent: true })
+    ])
 
     if (shouldFetchCameraRuntime(camera.value?.status)) {
       await Promise.all([
@@ -688,6 +782,52 @@ async function saveRois() {
     await refreshDetail()
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || '保存 ROI 失败')
+  }
+}
+
+async function startPreview() {
+  try {
+    previewState.value = await cameraApi.startRoiPreview(route.params.id, {
+      indicators: buildRoiPayload(indicatorRois.value, 'indicator'),
+      meters: buildRoiPayload(meterRois.value, 'meter').map(item => ({ ...item, meter_type: 'analog' })),
+      duration_seconds: previewDuration.value
+    })
+    ElMessage.success('已开始草稿试跑')
+    await loadRoiResults({ silent: true })
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '试跑失败')
+  }
+}
+
+async function clearPreview() {
+  try {
+    await cameraApi.clearRoiPreview(route.params.id)
+    previewState.value = null
+    ElMessage.success('已结束试跑')
+    await loadRoiResults({ silent: true })
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '结束试跑失败')
+  }
+}
+
+async function openCopyDialog() {
+  try {
+    const cameras = await cameraApi.getAll()
+    copyCandidates.value = (cameras || []).filter(item => item.id !== route.params.id)
+    copyTargetIds.value = []
+    copyDialogVisible.value = true
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '加载摄像头列表失败')
+  }
+}
+
+async function submitCopy() {
+  try {
+    const response = await cameraApi.copyRoiProfile(route.params.id, copyTargetIds.value)
+    ElMessage.success(`已复制到 ${response.copied} 台摄像头`)
+    copyDialogVisible.value = false
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '复制失败')
   }
 }
 
@@ -988,5 +1128,49 @@ onUnmounted(() => {
 .roi-empty {
   font-size: 12px;
   color: #94a3b8;
+}
+
+.preview-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.preview-status__meta,
+.copy-dialog__hint {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.debug-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.debug-summary__item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.debug-summary__label {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.debug-summary__value {
+  margin-top: 6px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.copy-dialog__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
 }
 </style>

@@ -1,7 +1,7 @@
 <template>
   <div class="page-container dashboard">
-    <el-row :gutter="20" class="stat-row">
-      <el-col :span="6">
+    <el-row :gutter="16" class="stat-row">
+      <el-col :xs="24" :sm="12" :lg="6">
         <div class="stat-card">
           <div class="stat-icon blue">
             <el-icon><VideoCamera /></el-icon>
@@ -12,7 +12,7 @@
           </div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <div class="stat-card">
           <div class="stat-icon green">
             <el-icon><DataAnalysis /></el-icon>
@@ -23,7 +23,7 @@
           </div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <div class="stat-card">
           <div class="stat-icon red">
             <el-icon><Bell /></el-icon>
@@ -34,77 +34,91 @@
           </div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <div class="stat-card">
           <div class="stat-icon orange">
-            <el-icon><CircleCheck /></el-icon>
+            <el-icon><Monitor /></el-icon>
           </div>
           <div class="stat-info">
-            <div class="stat-value">{{ onlineCameraCount }}</div>
-            <div class="stat-label">在线/分析中摄像头</div>
+            <div class="stat-value">{{ overview.service?.uptime_text || '-' }}</div>
+            <div class="stat-label">服务运行时长</div>
           </div>
         </div>
       </el-col>
     </el-row>
 
-    <el-row :gutter="20" class="chart-row">
-      <el-col :span="12">
+    <el-row :gutter="16" class="chart-row">
+      <el-col :xs="24" :xl="14">
         <div class="chart-container">
-          <div class="chart-title">报警类型统计</div>
-          <div ref="alarmTypeChart" style="height: 320px;"></div>
-        </div>
-      </el-col>
-      <el-col :span="12">
-        <div class="chart-container">
-          <div class="chart-title">传感器历史趋势</div>
-          <div v-if="hasSensorTrendData" ref="sensorTrendChart" style="height: 320px;"></div>
-          <el-empty v-else description="暂无传感器历史数据" />
-        </div>
-      </el-col>
-    </el-row>
+          <div class="chart-title">设备健康看板</div>
+          <div class="health-grid">
+            <div class="health-panel">
+              <div class="health-panel__label">最后一帧风险摄像头</div>
+              <div class="health-panel__value">{{ riskyCameras.length }}</div>
+              <div class="health-panel__meta">最后成功分析时间与帧时间均纳入检查</div>
+            </div>
+            <div class="health-panel">
+              <div class="health-panel__label">最后上报风险传感器</div>
+              <div class="health-panel__value">{{ riskySensors.length }}</div>
+              <div class="health-panel__meta">依据传感器最后上报时间判定</div>
+            </div>
+            <div class="health-panel">
+              <div class="health-panel__label">网关风险</div>
+              <div class="health-panel__value">{{ riskyGateways.length }}</div>
+              <div class="health-panel__meta">按 gateway_id 聚合最近活跃时间</div>
+            </div>
+            <div class="health-panel">
+              <div class="health-panel__label">磁盘剩余</div>
+              <div class="health-panel__value">{{ formatDisk(overview.storage?.free_gb) }}</div>
+              <div class="health-panel__meta">阈值 {{ overview.storage?.warning_threshold_gb ?? '-' }} GB</div>
+            </div>
+          </div>
 
-    <el-row :gutter="20" class="list-row">
-      <el-col :span="14">
-        <div class="chart-container">
-          <div class="chart-title">最新报警</div>
-          <el-table :data="recentAlarms" empty-text="暂无报警记录">
-            <el-table-column prop="title" label="标题" />
-            <el-table-column prop="alarm_type" label="类型" width="120">
-              <template #default="{ row }">
-                <el-tag :type="getAlarmTypeTag(row.alarm_type)">
-                  {{ getAlarmTypeText(row.alarm_type) }}
+          <div class="health-table">
+            <div class="health-table__section">
+              <div class="health-table__title">摄像头状态</div>
+              <div v-for="camera in overview.cameras?.slice(0, 6)" :key="camera.id" class="health-row">
+                <div>
+                  <div class="health-row__name">{{ camera.name }}</div>
+                  <div class="health-row__meta">最后一帧 {{ formatTime(camera.last_frame_at) }} / 最后分析 {{ formatTime(camera.last_analyze_at) }}</div>
+                </div>
+                <el-tag :type="camera.is_offline_risk ? 'danger' : 'success'">
+                  {{ camera.is_offline_risk ? '风险' : '正常' }}
                 </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="status" label="状态" width="100">
-              <template #default="{ row }">
-                <el-tag :type="getStatusTag(row.status)">
-                  {{ getStatusText(row.status) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="occurred_at" label="发生时间" width="180">
-              <template #default="{ row }">
-                {{ formatTime(row.occurred_at) }}
-              </template>
-            </el-table-column>
-          </el-table>
-        </div>
-      </el-col>
-      <el-col :span="10">
-        <div class="chart-container">
-          <div class="chart-title">关键传感器概览</div>
-          <div class="sensor-list">
-            <div v-for="sensor in sensorSummary" :key="sensor.id" class="sensor-item">
-              <div>
-                <div class="sensor-name">{{ sensor.name }}</div>
-                <div class="sensor-location">{{ sensor.room || '-' }} / {{ sensor.location || '-' }}</div>
-              </div>
-              <div class="sensor-value">
-                {{ sensor.current_value ?? '-' }}{{ sensor.unit || '' }}
               </div>
             </div>
-            <el-empty v-if="sensorSummary.length === 0" description="暂无传感器数据" />
+            <div class="health-table__section">
+              <div class="health-table__title">传感器状态</div>
+              <div v-for="sensor in overview.sensors?.slice(0, 6)" :key="sensor.id" class="health-row">
+                <div>
+                  <div class="health-row__name">{{ sensor.name }}</div>
+                  <div class="health-row__meta">最后上报 {{ formatTime(sensor.last_value_time) }}</div>
+                </div>
+                <el-tag :type="sensor.is_offline_risk ? 'warning' : 'success'">
+                  {{ sensor.is_offline_risk ? '风险' : '正常' }}
+                </el-tag>
+              </div>
+            </div>
+          </div>
+        </div>
+      </el-col>
+
+      <el-col :xs="24" :xl="10">
+        <div class="chart-container">
+          <div class="chart-title">报警类型统计</div>
+          <div ref="alarmTypeChart" style="height: 300px;"></div>
+        </div>
+        <div class="chart-container dashboard-gap">
+          <div class="chart-title">最近报警</div>
+          <div class="recent-list">
+            <div v-for="alarm in recentAlarms" :key="alarm.id" class="recent-item">
+              <div>
+                <div class="recent-item__title">{{ alarm.title }}</div>
+                <div class="recent-item__meta">{{ formatTime(alarm.occurred_at) }}</div>
+              </div>
+              <el-tag :type="getStatusTag(alarm.status)">{{ getStatusText(alarm.status) }}</el-tag>
+            </div>
+            <el-empty v-if="recentAlarms.length === 0" description="暂无报警记录" />
           </div>
         </div>
       </el-col>
@@ -114,112 +128,56 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import {
-  ElCol,
-  ElEmpty,
-  ElIcon,
-  ElRow,
-  ElTable,
-  ElTableColumn,
-  ElTag
-} from 'element-plus'
+import { ElCol, ElEmpty, ElIcon, ElRow, ElTag } from 'element-plus'
 import { useAlarmStore } from '@/stores/alarm'
-import { useCameraStore } from '@/stores/camera'
-import { useSensorStore } from '@/stores/sensor'
+import { useOperationsStore } from '@/stores/operations'
 import { echarts } from '@/utils/echarts'
 
-const cameraStore = useCameraStore()
-const sensorStore = useSensorStore()
+const operationsStore = useOperationsStore()
 const alarmStore = useAlarmStore()
 
 const alarmTypeChart = ref(null)
-const sensorTrendChart = ref(null)
-const sensorTrendSeries = ref([])
-const hasSensorTrendData = ref(false)
-
 let alarmChart = null
-let trendChart = null
+let refreshTimer = null
 
-const cameraCount = computed(() => cameraStore.cameras.length)
-const sensorCount = computed(() => sensorStore.sensors.length)
+const overview = computed(() => operationsStore.overview || {})
+const cameraCount = computed(() => overview.value.cameras?.length || 0)
+const sensorCount = computed(() => overview.value.sensors?.length || 0)
 const pendingAlarmCount = computed(() => alarmStore.pendingAlarms.length)
-const onlineCameraCount = computed(() =>
-  cameraStore.cameras.filter(camera => ['online', 'analyzing'].includes(camera.status)).length
-)
-const recentAlarms = computed(() => alarmStore.alarms.slice(0, 5))
-const sensorSummary = computed(() => sensorStore.sensors.slice(0, 6))
+const recentAlarms = computed(() => alarmStore.alarms.slice(0, 6))
+const riskyCameras = computed(() => (overview.value.cameras || []).filter(item => item.is_offline_risk))
+const riskySensors = computed(() => (overview.value.sensors || []).filter(item => item.is_offline_risk))
+const riskyGateways = computed(() => (overview.value.gateways || []).filter(item => item.is_offline_risk))
 
-async function loadSensorTrend() {
-  const candidates = sensorStore.sensors
-    .filter(sensor => ['temperature', 'humidity', 'power', 'ups', 'ac'].includes(sensor.sensor_type))
-    .slice(0, 2)
-
-  if (!candidates.length) {
-    sensorTrendSeries.value = []
-    hasSensorTrendData.value = false
+function initChart() {
+  if (!alarmTypeChart.value) {
     return
   }
-
-  const histories = await Promise.all(
-    candidates.map(async sensor => {
-      const history = await sensorStore.getHistory(sensor.id, 24, 50)
-      return { sensor, history }
-    })
-  )
-
-  const series = histories
-    .filter(item => item.history.length > 0)
-    .map(item => ({
-      name: item.sensor.name,
-      type: 'line',
-      smooth: true,
-      data: item.history
-        .slice()
-        .reverse()
-        .map(point => [point.timestamp, point.value])
-    }))
-
-  sensorTrendSeries.value = series
-  hasSensorTrendData.value = series.length > 0
+  alarmChart?.dispose()
+  alarmChart = echarts.init(alarmTypeChart.value)
+  const typeStats = alarmStore.stats?.by_type || {}
+  alarmChart.setOption({
+    tooltip: { trigger: 'item' },
+    series: [{
+      type: 'pie',
+      radius: ['42%', '72%'],
+      data: Object.entries(typeStats).map(([name, value]) => ({ name: getAlarmTypeText(name), value }))
+    }]
+  })
 }
 
-function initCharts() {
-  if (alarmTypeChart.value) {
-    alarmChart = echarts.init(alarmTypeChart.value)
-    const typeStats = alarmStore.stats?.by_type || {}
-    alarmChart.setOption({
-      tooltip: { trigger: 'item' },
-      series: [{
-        type: 'pie',
-        radius: '70%',
-        data: Object.entries(typeStats).map(([name, value]) => ({ name: getAlarmTypeText(name), value }))
-      }]
-    })
+function formatDisk(value) {
+  if (value == null) {
+    return '-'
   }
-
-  if (sensorTrendChart.value) {
-    trendChart = echarts.init(sensorTrendChart.value)
-    trendChart.setOption({
-      tooltip: { trigger: 'axis' },
-      xAxis: { type: 'time' },
-      yAxis: { type: 'value' },
-      series: sensorTrendSeries.value
-    })
-  }
+  return `${Number(value).toFixed(1)} GB`
 }
 
-function getAlarmTypeTag(type) {
-  const map = {
-    fire: 'danger',
-    smoke: 'warning',
-    water_leak: 'info',
-    intrusion: 'danger',
-    temp_high: 'danger',
-    temp_low: 'warning',
-    humidity_high: 'warning',
-    humidity_low: 'warning'
+function formatTime(value) {
+  if (!value) {
+    return '-'
   }
-  return map[type] || 'info'
+  return new Date(value).toLocaleString('zh-CN')
 }
 
 function getAlarmTypeText(type) {
@@ -232,8 +190,11 @@ function getAlarmTypeText(type) {
     temp_low: '温度过低',
     humidity_high: '湿度过高',
     humidity_low: '湿度过低',
-    smoke_sensor: '烟感报警',
-    water_leak_sensor: '漏水报警'
+    camera_offline: '摄像头离线',
+    sensor_offline: '传感器离线',
+    gateway_offline: '网关离线',
+    disk_low: '磁盘不足',
+    service_anomaly: '服务异常'
   }
   return map[type] || type
 }
@@ -248,36 +209,32 @@ function getStatusText(status) {
   return map[status] || status
 }
 
-function formatTime(value) {
-  if (!value) {
-    return '-'
-  }
-  return new Date(value).toLocaleString('zh-CN')
-}
-
 function handleResize() {
   alarmChart?.resize()
-  trendChart?.resize()
 }
 
-onMounted(async () => {
+async function refresh() {
   await Promise.all([
-    cameraStore.fetchCameras(),
-    sensorStore.fetchSensors(),
-    alarmStore.fetchAlarms(),
+    operationsStore.fetchOverview(),
+    alarmStore.fetchAlarms({ limit: 20, offset: 0 }),
     alarmStore.fetchPendingAlarms(),
     alarmStore.fetchStats()
   ])
+  initChart()
+}
 
-  await loadSensorTrend()
-  initCharts()
+onMounted(async () => {
+  await refresh()
+  refreshTimer = window.setInterval(refresh, 15000)
   window.addEventListener('resize', handleResize)
 })
 
 onUnmounted(() => {
+  if (refreshTimer) {
+    window.clearInterval(refreshTimer)
+  }
   window.removeEventListener('resize', handleResize)
   alarmChart?.dispose()
-  trendChart?.dispose()
 })
 </script>
 
@@ -285,39 +242,87 @@ onUnmounted(() => {
 .dashboard {
   .stat-row,
   .chart-row {
-    margin-bottom: 20px;
+    margin-bottom: 16px;
   }
 }
 
-.sensor-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.dashboard-gap {
+  margin-top: 16px;
 }
 
-.sensor-item {
+.health-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.health-panel {
+  padding: 14px;
+  border-radius: 14px;
+  background: linear-gradient(160deg, #f8fafc 0%, #eef2ff 100%);
+  border: 1px solid #dbeafe;
+}
+
+.health-panel__label {
+  font-size: 13px;
+  color: #475569;
+}
+
+.health-panel__value {
+  margin-top: 6px;
+  font-size: 26px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.health-panel__meta {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.health-table {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.health-table__title {
+  margin-bottom: 10px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.health-row,
+.recent-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px;
-  background: #f5f7fa;
-  border-radius: 8px;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  margin-bottom: 8px;
 }
 
-.sensor-name {
+.health-row__name,
+.recent-item__title {
   font-weight: 600;
-  color: #303133;
+  color: #0f172a;
 }
 
-.sensor-location {
-  font-size: 12px;
-  color: #909399;
+.health-row__meta,
+.recent-item__meta {
   margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
 }
 
-.sensor-value {
-  font-size: 18px;
-  font-weight: 600;
-  color: #303133;
+@media (max-width: 900px) {
+  .health-grid,
+  .health-table {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
