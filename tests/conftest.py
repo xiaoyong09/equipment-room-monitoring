@@ -37,6 +37,7 @@ def test_config(tmp_path, monkeypatch):
 
     main.db_service = None
     main.alarm_service = None
+    main.annotation_service = None
     main.camera_service = None
     main.sensor_service = None
     main.voice_service = None

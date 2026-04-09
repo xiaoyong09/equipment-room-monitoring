@@ -189,6 +189,52 @@ class DatabaseService:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_alarms_occurred ON alarms(occurred_at)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_sensor_data ON sensor_data_history(sensor_id, timestamp)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_gateway_poll_events_gateway ON gateway_poll_events(gateway_id, created_at)")
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS annotation_projects (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    labels TEXT DEFAULT '[]',
+                    status TEXT DEFAULT 'active',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS annotation_items (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    camera_id TEXT DEFAULT '',
+                    alarm_id TEXT DEFAULT '',
+                    source_type TEXT DEFAULT 'manual',
+                    filename TEXT DEFAULT '',
+                    image_path TEXT NOT NULL,
+                    status TEXT DEFAULT 'queued',
+                    reviewer TEXT DEFAULT '',
+                    review_note TEXT DEFAULT '',
+                    image_width INTEGER,
+                    image_height INTEGER,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (project_id) REFERENCES annotation_projects(id)
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS annotation_boxes (
+                    id TEXT PRIMARY KEY,
+                    item_id TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    x REAL NOT NULL,
+                    y REAL NOT NULL,
+                    width REAL NOT NULL,
+                    height REAL NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (item_id) REFERENCES annotation_items(id)
+                )
+            """)
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_annotation_items_project_status ON annotation_items(project_id, status, created_at)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_annotation_boxes_item ON annotation_boxes(item_id)")
             self._ensure_sensor_table_columns(cursor)
             self._ensure_gateway_table_columns(cursor)
 

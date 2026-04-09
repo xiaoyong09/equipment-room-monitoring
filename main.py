@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from backend.services.database import DatabaseService
 from backend.services.alarm_service import AlarmService
+from backend.services.annotation_service import AnnotationService
 from backend.services.camera_service import CameraService
 from backend.core.gateway_adapter import gateway_adapter_registry
 from backend.services.gateway_service import GatewayService
@@ -57,6 +58,7 @@ from backend.models.sensor import SensorType
 # 鍏ㄥ眬鏈嶅姟瀹炰緥
 db_service: Optional[DatabaseService] = None
 alarm_service: Optional[AlarmService] = None
+annotation_service: Optional[AnnotationService] = None
 camera_service: Optional[CameraService] = None
 sensor_service: Optional[SensorService] = None
 gateway_service: Optional[GatewayService] = None
@@ -215,7 +217,7 @@ def register_camera_roi_event_handlers(camera_service: CameraService, loop: asyn
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global db_service, alarm_service, camera_service, sensor_service, gateway_service, voice_service, push_service, operations_service, config
+    global db_service, alarm_service, annotation_service, camera_service, sensor_service, gateway_service, voice_service, push_service, operations_service, config
     
     # 鍚姩鏃跺垵濮嬪寲鏈嶅姟
     logger.info("Initializing services")
@@ -234,6 +236,7 @@ async def lifespan(app: FastAPI):
     db_service = DatabaseService(config.db_path)
 
     alarm_service = AlarmService(db_service)
+    annotation_service = AnnotationService(db_service)
     camera_service = CameraService(db_service, alarm_service, system_config=config)
     sensor_service = SensorService(db_service, alarm_service, system_config=config)
     gateway_service = GatewayService(db_service, sensor_service=sensor_service, system_config=config)
@@ -274,6 +277,7 @@ async def lifespan(app: FastAPI):
         camera_service.shutdown()
     if alarm_service:
         alarm_service.stop()
+    annotation_service = None
     if voice_service:
         voice_service.stop()
     if operations_service:
@@ -563,6 +567,70 @@ async def diagnostics_cleanup_status():
     return get_cleanup_status(get_diagnostics_output_root())
 
 
+@app.get("/api/annotations/projects")
+async def list_annotation_projects():
+    if not annotation_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    return [project.to_dict() for project in annotation_service.list_projects()]
+
+
+@app.post("/api/annotations/projects")
+async def create_annotation_project(payload: dict):
+    if not annotation_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    project = annotation_service.create_project(
+        name=str(payload.get("name", "")),
+        description=str(payload.get("description", "")),
+        labels=list(payload.get("labels") or []),
+    )
+    return project.to_dict()
+
+
+@app.get("/api/annotations/items")
+async def list_annotation_items(project_id: str = "", status: str = ""):
+    if not annotation_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    items = annotation_service.list_items(project_id=project_id, status=status)
+    return {"items": [item.to_dict() for item in items]}
+
+
+@app.get("/api/annotations/items/{item_id}")
+async def get_annotation_item(item_id: str):
+    if not annotation_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    item = annotation_service.get_item(item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="标注样本不存在")
+    return item.to_dict()
+
+
+@app.get("/api/annotations/items/{item_id}/image")
+async def get_annotation_item_image(item_id: str):
+    if not annotation_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    item = annotation_service.get_item(item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="标注样本不存在")
+    image_path = Path(item.image_path)
+    if not image_path.exists():
+        raise HTTPException(status_code=404, detail="标注图片不存在")
+    return FileResponse(image_path)
+
+
+@app.post("/api/annotations/items/{item_id}/review")
+async def review_annotation_item(item_id: str, payload: dict):
+    if not annotation_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    item = annotation_service.save_review(
+        item_id=item_id,
+        reviewer=str(payload.get("reviewer", "")),
+        status=str(payload.get("status", "reviewed")),
+        boxes=list(payload.get("boxes") or []),
+        review_note=str(payload.get("review_note", "")),
+    )
+    return item.to_dict()
+
+
 # ==================== 鎽勫儚澶碅PI ====================
 
 @app.get("/api/cameras")
@@ -753,6 +821,21 @@ async def get_camera_snapshot(camera_id: str):
     if not payload:
         raise HTTPException(status_code=404, detail="鎽勫儚澶翠笉瀛樺湪")
     return payload
+
+
+@app.post("/api/cameras/{camera_id}/annotation-sample")
+async def capture_camera_annotation_sample(camera_id: str, payload: dict):
+    if not camera_service or not annotation_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    item = camera_service.capture_annotation_sample(
+        camera_id=camera_id,
+        annotation_service=annotation_service,
+        project_id=str(payload.get("project_id", "")),
+        filename=str(payload.get("filename", "")),
+    )
+    if not item:
+        raise HTTPException(status_code=400, detail="无法获取可标注样本")
+    return item.to_dict()
 
 
 @app.post("/api/cameras/{camera_id}/indicators")
