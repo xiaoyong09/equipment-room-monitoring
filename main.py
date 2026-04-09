@@ -29,6 +29,7 @@ from backend.core.deployment import (
     ensure_runtime_directories,
     resolve_frontend_path,
 )
+from backend.core.annotation_export import export_annotation_dataset
 from backend.core.diagnostics import (
     build_diagnostics_bundle,
     delete_diagnostics_archive,
@@ -51,6 +52,7 @@ from backend.core.security import (
 from backend.services.sensor_service import SensorService
 from backend.services.voice_service import VoiceService
 from backend.models.config import SystemConfig
+from backend.models.model_registry import load_visual_model_registry, set_active_visual_model
 from backend.models.camera import CameraConfig, CameraIndicator, CameraMeter, CameraROI, CameraType
 from backend.models.sensor import SensorType
 
@@ -84,6 +86,23 @@ def load_runtime_config(config_path: str) -> SystemConfig:
 
 def get_runtime_config() -> SystemConfig:
     return config or load_runtime_config(get_config_path())
+
+
+def get_annotation_export_root() -> Path:
+    runtime_config = get_runtime_config()
+    config_path = Path(get_config_path()).resolve()
+    deployment_root = config_path.parent.parent if config_path.parent.name.lower() == "config" else config_path.parent
+    return (deployment_root / "data" / "annotation-exports").resolve()
+
+
+def get_visual_model_registry_root() -> Path:
+    runtime_config = get_runtime_config()
+    configured_path = str(getattr(runtime_config, "visual_model_path", "") or "").strip()
+    if configured_path:
+        candidate = Path(configured_path)
+        if candidate.is_absolute():
+            return candidate.parent / "registry"
+    return (Path(get_config_path()).resolve().parent.parent / "assets" / "models" / "registry").resolve()
 
 
 def build_alarm_event(event_type: str, alarm) -> dict:
@@ -629,6 +648,52 @@ async def review_annotation_item(item_id: str, payload: dict):
         review_note=str(payload.get("review_note", "")),
     )
     return item.to_dict()
+
+
+@app.post("/api/annotations/projects/{project_id}/export")
+async def export_annotation_project(project_id: str):
+    if not annotation_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    try:
+        return export_annotation_dataset(
+            annotation_service=annotation_service,
+            project_id=project_id,
+            output_root=get_annotation_export_root(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/system/visual-models")
+async def get_visual_model_registry():
+    return load_visual_model_registry(get_visual_model_registry_root())
+
+
+@app.post("/api/system/visual-models/activate")
+async def activate_visual_model(payload: dict):
+    global config
+    model_name = str(payload.get("model_name", "")).strip()
+    if not model_name:
+        raise HTTPException(status_code=400, detail="model_name is required")
+
+    registry = set_active_visual_model(get_visual_model_registry_root(), model_name)
+    selected = (registry.get("models") or {}).get(model_name)
+    if not selected:
+        raise HTTPException(status_code=404, detail="visual model is not registered")
+    if not config:
+        raise HTTPException(status_code=500, detail="配置未初始化")
+
+    config.visual_model_name = model_name
+    config.visual_model_path = selected.get("model_path", "")
+    config.visual_model_labels = list(selected.get("labels") or [])
+    config.visual_model_metrics_path = selected.get("metrics_path", "")
+    if config.visual_model_path:
+        config.model_path = config.visual_model_path
+    config.save(get_config_path())
+    return {
+        "active_model": model_name,
+        "config": config.to_dict(),
+    }
 
 
 # ==================== 鎽勫儚澶碅PI ====================
