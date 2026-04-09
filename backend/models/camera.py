@@ -8,6 +8,33 @@ from enum import Enum
 from typing import Dict, List, Optional
 
 
+DEFAULT_CAMERA_DETECT_TYPES = ["fire", "smoke", "water_leak", "intrusion"]
+VISUAL_LABEL_ALIASES = {
+    "fire": "fire",
+    "smoke": "smoke",
+    "water": "water_leak",
+    "water_leak": "water_leak",
+    "person": "intrusion",
+    "intrusion": "intrusion",
+}
+
+
+def normalize_visual_label(raw_label: str) -> Optional[str]:
+    label = str(raw_label or "").strip().lower()
+    if not label:
+        return None
+    return VISUAL_LABEL_ALIASES.get(label)
+
+
+def normalize_detect_types(values: Optional[List[str]]) -> List[str]:
+    normalized: List[str] = []
+    for value in values or []:
+        canonical = normalize_visual_label(value)
+        if canonical and canonical not in normalized:
+            normalized.append(canonical)
+    return normalized or list(DEFAULT_CAMERA_DETECT_TYPES)
+
+
 class CameraType(str, Enum):
     """Supported camera vendors."""
 
@@ -90,7 +117,7 @@ class CameraConfig:
     motion_threshold: float = 0.1
     use_sub_stream: bool = True
     use_roi: bool = True
-    detect_types: List[str] = field(default_factory=lambda: ["fire", "smoke", "water", "intrusion"])
+    detect_types: List[str] = field(default_factory=lambda: list(DEFAULT_CAMERA_DETECT_TYPES))
 
     critical_mode: bool = False
     target_alarm_latency_seconds: float = 3.0
@@ -103,6 +130,9 @@ class CameraConfig:
     roi_dark_threshold: float = 10.0
     roi_bright_threshold: float = 245.0
     roi_blur_threshold: float = 0.0
+
+    def __post_init__(self):
+        self.detect_types = normalize_detect_types(self.detect_types)
 
 
 @dataclass
@@ -164,7 +194,7 @@ class Camera:
                 "motion_threshold": self.config.motion_threshold,
                 "use_sub_stream": self.config.use_sub_stream,
                 "use_roi": self.config.use_roi,
-                "detect_types": list(self.config.detect_types),
+                "detect_types": normalize_detect_types(self.config.detect_types),
                 "critical_mode": self.config.critical_mode,
                 "target_alarm_latency_seconds": self.config.target_alarm_latency_seconds,
                 "water_confirmation_frames": self.config.water_confirmation_frames,
@@ -244,7 +274,7 @@ class Camera:
             motion_threshold=config_data.get("motion_threshold", 0.1),
             use_sub_stream=config_data.get("use_sub_stream", True),
             use_roi=config_data.get("use_roi", True),
-            detect_types=list(config_data.get("detect_types", ["fire", "smoke", "water", "intrusion"])),
+            detect_types=normalize_detect_types(config_data.get("detect_types", DEFAULT_CAMERA_DETECT_TYPES)),
             critical_mode=bool(config_data.get("critical_mode", False)),
             target_alarm_latency_seconds=float(config_data.get("target_alarm_latency_seconds", 3.0)),
             water_confirmation_frames=int(config_data.get("water_confirmation_frames", 2)),

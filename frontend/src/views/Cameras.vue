@@ -106,6 +106,16 @@
         <el-form-item label="RTSP地址">
           <el-input v-model="form.rtsp_url" placeholder="可选，留空时自动生成" />
         </el-form-item>
+        <el-form-item label="璇嗗埆绫诲瀷">
+          <el-select v-model="form.config.detect_types" multiple collapse-tags collapse-tags-tooltip>
+            <el-option
+              v-for="item in detectionOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -156,6 +166,13 @@ const isEdit = ref(false)
 const editId = ref(null)
 const importText = ref('[\n  {\n    "name": "机房摄像头1",\n    "ip": "192.168.1.10",\n    "camera_type": "hikvision"\n  }\n]')
 
+const detectionOptions = [
+  { label: '鐏剦', value: 'fire' },
+  { label: '鐑熼浘', value: 'smoke' },
+  { label: '婕忔按', value: 'water_leak' },
+  { label: '鍏ヤ镜', value: 'intrusion' }
+]
+
 const form = ref({
   name: '',
   ip: '',
@@ -164,7 +181,10 @@ const form = ref({
   password: '',
   room: '',
   location: '',
-  rtsp_url: ''
+  rtsp_url: '',
+  config: {
+    detect_types: detectionOptions.map(item => item.value)
+  }
 })
 
 function resetForm() {
@@ -176,7 +196,10 @@ function resetForm() {
     password: '',
     room: '',
     location: '',
-    rtsp_url: ''
+    rtsp_url: '',
+    config: {
+      detect_types: detectionOptions.map(item => item.value)
+    }
   }
 }
 
@@ -202,7 +225,12 @@ function editCamera(camera) {
     password: '',
     room: camera.room || '',
     location: camera.location || '',
-    rtsp_url: camera.rtsp_url || ''
+    rtsp_url: camera.rtsp_url || '',
+    config: {
+      detect_types: Array.isArray(camera.config?.detect_types) && camera.config.detect_types.length > 0
+        ? [...camera.config.detect_types]
+        : detectionOptions.map(item => item.value)
+    }
   }
   dialogVisible.value = true
 }
@@ -214,11 +242,18 @@ async function submitForm() {
   }
 
   try {
+    const payload = {
+      ...form.value,
+      config: {
+        ...(form.value.config || {}),
+        detect_types: [...(form.value.config?.detect_types || detectionOptions.map(item => item.value))]
+      }
+    }
     if (isEdit.value) {
-      await cameraStore.updateCamera(editId.value, form.value)
+      await cameraStore.updateCamera(editId.value, payload)
       ElMessage.success('更新成功')
     } else {
-      await cameraStore.createCamera(form.value)
+      await cameraStore.createCamera(payload)
       ElMessage.success('添加成功')
     }
     dialogVisible.value = false

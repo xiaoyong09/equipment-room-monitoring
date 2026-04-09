@@ -16,6 +16,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
+from ..models.camera import DEFAULT_CAMERA_DETECT_TYPES, normalize_detect_types, normalize_visual_label
 from .indicator_detector import detect_indicator_state
 from .meter_detector import detect_meter_value_stub
 
@@ -65,7 +66,7 @@ class ProcessorConfig:
     motion_threshold: float = 0.1
     use_sub_stream: bool = True
     use_gpu: bool = True
-    detect_types: List[str] = field(default_factory=lambda: ["fire", "smoke", "water", "intrusion"])
+    detect_types: List[str] = field(default_factory=lambda: list(DEFAULT_CAMERA_DETECT_TYPES))
     indicators: List[Dict] = field(default_factory=list)
     meters: List[Dict] = field(default_factory=list)
 
@@ -80,6 +81,9 @@ class ProcessorConfig:
     roi_dark_threshold: float = 10.0
     roi_bright_threshold: float = 245.0
     roi_blur_threshold: float = 0.0
+
+    def __post_init__(self):
+        self.detect_types = normalize_detect_types(self.detect_types)
 
 
 @dataclass
@@ -622,7 +626,7 @@ class VideoProcessor:
 
     @staticmethod
     def _normalize_detection_label(raw_label: str) -> str:
-        return {"person": "intrusion"}.get(raw_label, raw_label)
+        return normalize_visual_label(raw_label) or str(raw_label or "").strip().lower()
 
     def _detect_with_onnx(self, frame: np.ndarray) -> List[Dict]:
         return []
@@ -635,7 +639,7 @@ class VideoProcessor:
         for detection in detections:
             grouped.setdefault(str(detection.get("label", "")), []).append(detection)
 
-        tracked_labels = {"intrusion", "water", "water_leak"}
+        tracked_labels = {"intrusion", "water_leak"}
         confirmed_detections: List[Dict] = []
 
         for label in tracked_labels:
@@ -847,7 +851,7 @@ class AIEngine:
             motion_threshold=config.get("motion_threshold", 0.1),
             use_sub_stream=config.get("use_sub_stream", True),
             use_gpu=bool(config.get("use_gpu", True)),
-            detect_types=config.get("detect_types", ["fire", "smoke", "water", "intrusion"]),
+            detect_types=normalize_detect_types(config.get("detect_types", DEFAULT_CAMERA_DETECT_TYPES)),
             indicators=list(config.get("indicators", [])),
             meters=list(config.get("meters", [])),
             critical_mode=bool(config.get("critical_mode", False)),

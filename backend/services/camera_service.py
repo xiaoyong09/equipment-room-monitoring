@@ -6,10 +6,11 @@ import os
 import uuid
 import threading
 import time
+import base64
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Callable
 
-from ..models.camera import Camera, CameraStatus, CameraType
+from ..models.camera import Camera, CameraStatus, CameraType, normalize_detect_types, normalize_visual_label
 from ..models.config import SystemConfig
 from ..core.video_processor import VideoProcessor, ProcessorConfig, AIEngine, ai_engine
 from ..core.stream_adapter import StreamFactory, HikvisionAdapter
@@ -104,6 +105,8 @@ class CameraService:
         
         for det in detections:
             at = self._map_alarm_type(det.get('label', ''))
+            if at is None:
+                continue
             roi_payload = self._build_roi_alarm_payload(camera_id, det) if det.get("roi_id") else None
             alarm = create_ai_alarm(
                 camera_id,
@@ -124,18 +127,18 @@ class CameraService:
     def subscribe_roi_updates(self, callback: Callable[[str, List[Dict]], None]):
         self._roi_update_subscribers.append(callback)
 
-    def _map_alarm_type(self, label: str) -> AType:
+    def _map_alarm_type(self, label: str) -> Optional[AType]:
         """AI妫€娴嬫爣绛惧埌鎶ヨ绫诲瀷鏄犲皠"""
+        canonical = normalize_visual_label(label)
         label_map = {
             'fire': AType.FIRE,
             'smoke': AType.SMOKE,
-            'water': AType.WATER_LEAK,
-            'person': AType.INTRUSION,
+            'water_leak': AType.WATER_LEAK,
             'intrusion': AType.INTRUSION,
             'indicator': AType.ABNORMAL,
             'meter': AType.ABNORMAL,
         }
-        return label_map.get(label, AType.ABNORMAL)
+        return label_map.get(canonical or str(label or '').strip().lower())
     
     def start_analysis(self, camera_id: str) -> bool:
         """启动分析"""
@@ -162,7 +165,7 @@ class CameraService:
             'motion_threshold': camera.config.motion_threshold,
             'use_roi': camera.config.use_roi and len(camera.rois) > 0,
             'use_sub_stream': camera.config.use_sub_stream,
-            'detect_types': camera.config.detect_types,
+            'detect_types': normalize_detect_types(camera.config.detect_types),
             'critical_mode': getattr(camera.config, 'critical_mode', False),
             'target_alarm_latency_seconds': getattr(camera.config, 'target_alarm_latency_seconds', 3.0),
             'water_confirmation_frames': getattr(camera.config, 'water_confirmation_frames', 2),
@@ -499,6 +502,20 @@ class CameraService:
             "reason": "camera_not_analyzing" if camera.status != CameraStatus.ANALYZING else "snapshot_unavailable",
             "image": None,
         }
+
+    def capture_annotation_sample(self, camera_id: str, annotation_service, project_id: str, filename: str = ""):
+        snapshot = self.capture_snapshot(camera_id)
+        if not snapshot:
+            return None
+        image_bytes = base64.b64decode(snapshot.encode("ascii"))
+        fallback_name = filename or f"{camera_id}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.jpg"
+        return annotation_service.enqueue_item(
+            project_id=project_id,
+            camera_id=camera_id,
+            filename=fallback_name,
+            image_bytes=image_bytes,
+            source_type="camera_snapshot",
+        )
 
     def get_analyzing_cameras(self) -> List[str]:
         """获取正在分析的摄像头ID列表"""
