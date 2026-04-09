@@ -48,6 +48,12 @@ const routes = [
     name: 'Watchboard',
     meta: { title: '值守大屏' },
     component: () => import('@/views/Watchboard.vue')
+  },
+  {
+    path: '/annotations',
+    name: 'AnnotationWorkspace',
+    meta: { title: '鏍囨敞宸ヤ綔鍙?' },
+    component: () => import('@/views/AnnotationWorkspace.vue')
   }
 ]
 

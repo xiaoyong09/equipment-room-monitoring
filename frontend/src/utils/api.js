@@ -38,6 +38,7 @@ export const cameraApi = {
   clearRoiPreview: (id) => api.delete(`/cameras/${id}/roi-preview`),
   copyRoiProfile: (id, targetIds) => api.post(`/cameras/${id}/roi-copy`, { target_ids: targetIds }),
   getSnapshot: (id, options = {}) => api.get(`/cameras/${id}/snapshot`, options),
+  captureAnnotationSample: (id, data) => api.post(`/cameras/${id}/annotation-sample`, data),
   updateIndicators: (id, indicators) => api.post(`/cameras/${id}/indicators`, indicators),
   updateMeters: (id, meters) => api.post(`/cameras/${id}/meters`, meters)
 }
@@ -100,6 +101,15 @@ export const systemApi = {
 
 export const operationsApi = {
   getOverview: () => api.get('/operations/overview')
+}
+
+export const annotationApi = {
+  getProjects: () => api.get('/annotations/projects'),
+  createProject: (data) => api.post('/annotations/projects', data),
+  getItems: (params = {}) => api.get('/annotations/items', { params }),
+  getItem: (id) => api.get(`/annotations/items/${id}`),
+  getItemImageUrl: (id) => `/api/annotations/items/${id}/image`,
+  reviewItem: (id, data) => api.post(`/annotations/items/${id}/review`, data)
 }
 
 export const voiceApi = {
