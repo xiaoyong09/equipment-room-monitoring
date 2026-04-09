@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable
+from typing import Any, Dict, Iterable, Optional
 
 import httpx
 
@@ -63,6 +64,77 @@ def _request(client, method: str, path: str, **kwargs):
         return None, str(exc)
 
 
+def _resolve_runtime_root() -> Path:
+    default_config_path = PROJECT_ROOT / "config" / "system.json"
+    override = Path(os.environ.get("MONITOR_CONFIG_PATH", str(default_config_path))).resolve()
+    if override.parent.name.lower() == "config":
+        return override.parent.parent
+    return override.parent
+
+
+def _discover_latest_annotation_export_path(runtime_root: Path) -> str:
+    export_root = runtime_root / "data" / "annotation-exports"
+    if not export_root.exists():
+        return ""
+    candidates = [path for path in export_root.iterdir() if path.is_dir() and (path / "data.yaml").exists()]
+    if not candidates:
+        return ""
+    latest = max(candidates, key=lambda path: path.stat().st_mtime)
+    return str(latest)
+
+
+def _collect_visual_recognition_evidence(client) -> tuple[dict, Optional[dict]]:
+    config_response, config_error = _request(client, "get", "/api/config")
+    if not config_response or config_response.status_code != 200:
+        return (
+            {
+                "model_name": "",
+                "model_path": "",
+                "metrics_path": "",
+                "dataset_export_path": "",
+            },
+            {
+                "id": "visual.model_metadata",
+                "category": "visual",
+                "status": "fail",
+                "summary": "Visual recognition metadata could not be loaded.",
+                "detail": config_error or f"HTTP {config_response.status_code if config_response else 'n/a'}",
+            },
+        )
+
+    config = config_response.json()
+    runtime_root = _resolve_runtime_root()
+    evidence = {
+        "model_name": str(config.get("visual_model_name", "") or ""),
+        "model_path": str(config.get("visual_model_path", "") or config.get("model_path", "") or ""),
+        "metrics_path": str(config.get("visual_model_metrics_path", "") or ""),
+        "dataset_export_path": _discover_latest_annotation_export_path(runtime_root),
+    }
+
+    if evidence["model_name"]:
+        return (
+            evidence,
+            {
+                "id": "visual.model_metadata",
+                "category": "visual",
+                "status": "pass",
+                "summary": "Visual recognition metadata is available.",
+                "detail": json.dumps(evidence, ensure_ascii=False),
+            },
+        )
+
+    return (
+        evidence,
+        {
+            "id": "visual.model_metadata",
+            "category": "visual",
+            "status": "skip",
+            "summary": "Visual recognition model is not configured.",
+            "detail": json.dumps(evidence, ensure_ascii=False),
+        },
+    )
+
+
 def _summarize_report(report: dict) -> dict:
     counter = Counter(item["status"] for item in report["checks"])
     counter.update(item["status"] for item in report["manual_items"])
@@ -98,6 +170,12 @@ def run_site_acceptance(
         "auth_enabled": False,
         "checks": [],
         "manual_items": [dict(item) for item in MANUAL_ITEMS],
+        "visual_recognition": {
+            "model_name": "",
+            "model_path": "",
+            "metrics_path": "",
+            "dataset_export_path": "",
+        },
     }
 
     root_response, root_error = _request(client, "get", "/")
@@ -235,6 +313,11 @@ def run_site_acceptance(
             response_error or f"HTTP {response.status_code}",
         )
 
+    visual_evidence, visual_check = _collect_visual_recognition_evidence(client)
+    report["visual_recognition"] = visual_evidence
+    if visual_check:
+        report["checks"].append(visual_check)
+
     if run_voice_test:
         voice_response, voice_error = _request(client, "post", "/api/voice/test")
         _append_check(
@@ -264,6 +347,13 @@ def render_markdown_report(report: dict) -> str:
         f"- warn: `{report.get('summary', {}).get('warn', 0)}`",
         f"- manual_pending: `{report.get('summary', {}).get('manual_pending', 0)}`",
         f"- skip: `{report.get('summary', {}).get('skip', 0)}`",
+        "",
+        "## Visual Recognition",
+        "",
+        f"- model_name: `{report.get('visual_recognition', {}).get('model_name', '')}`",
+        f"- model_path: `{report.get('visual_recognition', {}).get('model_path', '')}`",
+        f"- metrics_path: `{report.get('visual_recognition', {}).get('metrics_path', '')}`",
+        f"- dataset_export_path: `{report.get('visual_recognition', {}).get('dataset_export_path', '')}`",
         "",
         "## Automated Checks",
         "",

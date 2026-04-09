@@ -37,6 +37,21 @@
 - 总状态：`manual_pending`
 - 自动检查结果：`14 pass / 0 fail / 4 manual_pending`
 
+## 视觉识别补充验收
+
+- 视觉识别专项清单：
+  `C:\Users\Administrator\Desktop\设备机房监控系统\docs\visual-recognition-acceptance-checklist.md`
+- 自动验收报告现在应额外记录：
+  - `visual_model_name`
+  - `visual_model_path`
+  - `visual_model_metrics_path`
+  - `latest dataset export path`
+- 如果现场已完成一次训练与评估，建议把最新：
+  - 模型文件路径
+  - metrics JSON 路径
+  - annotation export 路径
+  一并附在最终交付记录中。
+
 ## 现场剩余人工确认项
 
 1. 摄像头实流与 AI 结果

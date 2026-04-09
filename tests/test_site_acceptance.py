@@ -166,6 +166,79 @@ def test_render_markdown_report_includes_summary_sections():
     assert "Overall Status" in markdown
 
 
+def test_run_site_acceptance_includes_visual_model_evidence_when_configured(tmp_path, monkeypatch):
+    db_path = tmp_path / "monitor.db"
+    model_path = tmp_path / "models" / "fire-smoke-v2.pt"
+    metrics_path = tmp_path / "models" / "metrics" / "fire-smoke-v2.json"
+    export_root = tmp_path / "data" / "annotation-exports" / "fire-smoke-export"
+    config_path = tmp_path / "config" / "system.json"
+    model_path.parent.mkdir(parents=True)
+    metrics_path.parent.mkdir(parents=True)
+    export_root.mkdir(parents=True)
+    config_path.parent.mkdir(parents=True)
+    model_path.write_bytes(b"model")
+    metrics_path.write_text(json.dumps({"mAP50": 0.81}), encoding="utf-8")
+    (export_root / "data.yaml").write_text("names: ['fire','smoke']\n", encoding="utf-8")
+
+    config = SystemConfig(
+        db_path=str(db_path),
+        model_path=str(model_path),
+        visual_model_name="fire-smoke-v2",
+        visual_model_path=str(model_path),
+        visual_model_labels=["fire", "smoke"],
+        visual_model_metrics_path=str(metrics_path),
+        use_gpu=False,
+        enable_voice=False,
+        enable_push=False,
+        auth_enabled=True,
+        auth_username="admin",
+        auth_password_hash=hash_password("Monitor@123456"),
+        session_secret="site-acceptance-secret",
+    )
+    config.save(str(config_path))
+
+    monkeypatch.setattr(main.SystemConfig, "load", classmethod(lambda cls, filepath: config))
+    monkeypatch.setenv("MONITOR_CONFIG_PATH", str(config_path))
+
+    with TestClient(main.app) as client:
+        report = run_site_acceptance(
+            client=client,
+            base_url="http://testserver",
+            username="admin",
+            password="Monitor@123456",
+        )
+
+    assert report["visual_recognition"]["model_name"] == "fire-smoke-v2"
+    assert report["visual_recognition"]["metrics_path"] == str(metrics_path)
+    assert report["visual_recognition"]["dataset_export_path"] == str(export_root)
+
+    check_status = {item["id"]: item["status"] for item in report["checks"]}
+    assert check_status["visual.model_metadata"] == "pass"
+
+    _reset_main_state()
+
+
+def test_render_markdown_report_includes_visual_recognition_section():
+    report = {
+        "base_url": "http://127.0.0.1:8000",
+        "overall_status": "manual_pending",
+        "summary": {"pass": 5, "fail": 0, "warn": 0, "manual_pending": 1, "skip": 0},
+        "checks": [],
+        "manual_items": [],
+        "visual_recognition": {
+            "model_name": "fire-smoke-v2",
+            "metrics_path": "C:/metrics/fire-smoke-v2.json",
+            "dataset_export_path": "C:/data/annotation-exports/fire-smoke-export",
+        },
+    }
+
+    markdown = render_markdown_report(report)
+
+    assert "## Visual Recognition" in markdown
+    assert "fire-smoke-v2" in markdown
+    assert "annotation-exports" in markdown
+
+
 def test_run_site_acceptance_handles_unreachable_service_with_fail_report():
     class FailingClient:
         def get(self, path):
