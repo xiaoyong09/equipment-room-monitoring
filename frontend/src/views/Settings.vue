@@ -28,6 +28,43 @@
           <el-input-number v-model="config.analyze_interval" :min="1" :max="60" :precision="1" />
         </el-form-item>
 
+        <el-divider content-position="left">Visual Model</el-divider>
+        <el-form-item label="Active Model">
+          <el-input v-model="config.visual_model_name" placeholder="No active visual model" readonly />
+        </el-form-item>
+        <el-form-item label="Metrics Path">
+          <el-input v-model="config.visual_model_metrics_path" placeholder="No metrics yet" readonly />
+        </el-form-item>
+        <el-form-item label="Registry Entries">
+          <div class="visual-model-list">
+            <div v-for="entry in visualModelEntries" :key="entry.modelName" class="visual-model-item">
+              <div>
+                <div class="visual-model-item__name">{{ entry.modelName }}</div>
+                <div class="visual-model-item__meta">{{ entry.modelPath }}</div>
+              </div>
+              <el-button
+                size="small"
+                :type="entry.isActive ? 'success' : 'primary'"
+                :plain="!entry.isActive"
+                @click="activateVisualModel(entry)"
+              >
+                {{ entry.isActive ? 'Active' : 'Activate' }}
+              </el-button>
+            </div>
+            <div v-if="visualModelEntries.length === 0" class="diagnostics-empty">No registered visual models.</div>
+          </div>
+        </el-form-item>
+        <el-form-item label="Export Dataset">
+          <el-select v-model="selectedAnnotationProjectId" class="diagnostics-redaction" placeholder="Annotation project">
+            <el-option label="Select Project" value="" />
+            <el-option v-for="project in annotationProjects" :key="project.id" :label="project.name" :value="project.id" />
+          </el-select>
+          <el-button :loading="datasetExporting" @click="exportAnnotationDataset">Export</el-button>
+        </el-form-item>
+        <el-form-item label="Latest Dataset">
+          <el-input v-model="latestDatasetExportPath" placeholder="No dataset export yet" readonly />
+        </el-form-item>
+
         <el-divider content-position="left">报警配置</el-divider>
         <el-form-item label="启用语音">
           <el-switch v-model="config.enable_voice" />
@@ -203,7 +240,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   ElButton,
   ElDatePicker,
@@ -219,8 +256,13 @@ import {
   ElSlider,
   ElSwitch
 } from 'element-plus'
-import { alarmApi, systemApi, voiceApi } from '@/utils/api'
+import { alarmApi, annotationApi, systemApi, voiceApi } from '@/utils/api'
 import { useOperationsStore } from '@/stores/operations'
+import {
+  buildDatasetExportRequest,
+  buildVisualModelActivationConfigPatch,
+  formatVisualModelRegistryEntries
+} from '@/utils/modelRegistry'
 
 const loading = ref(false)
 const operationsStore = useOperationsStore()
@@ -241,6 +283,12 @@ const cleanupStatus = ref({
   deleted: 0,
   remaining: 0
 })
+const visualModelRegistry = ref({ active_model: '', models: {} })
+const annotationProjects = ref([])
+const selectedAnnotationProjectId = ref('')
+const latestDatasetExportPath = ref('')
+const datasetExporting = ref(false)
+const visualModelEntries = computed(() => formatVisualModelRegistryEntries(visualModelRegistry.value))
 
 const config = ref({
   host: '0.0.0.0',
@@ -248,6 +296,10 @@ const config = ref({
   debug: false,
   db_path: './data/monitor.db',
   model_path: './assets/models/yolov8n.pt',
+  visual_model_name: '',
+  visual_model_path: '',
+  visual_model_labels: [],
+  visual_model_metrics_path: '',
   use_gpu: false,
   analyze_interval: 5.0,
   enable_voice: false,
@@ -299,14 +351,18 @@ async function loadDiagnosticsHistory() {
 async function loadConfig() {
   loading.value = true
   try {
-    const [data, templatePayload, cleanupPayload] = await Promise.all([
+    const [data, templatePayload, cleanupPayload, visualModelsPayload, annotationProjectsPayload] = await Promise.all([
       systemApi.getConfig(),
       alarmApi.getNoteTemplates(),
-      systemApi.getDiagnosticsCleanupStatus()
+      systemApi.getDiagnosticsCleanupStatus(),
+      systemApi.getVisualModels(),
+      annotationApi.getProjects()
     ])
     config.value = { ...config.value, ...data }
     noteTemplates.value = templatePayload.items || []
     cleanupStatus.value = cleanupPayload || cleanupStatus.value
+    visualModelRegistry.value = visualModelsPayload || visualModelRegistry.value
+    annotationProjects.value = annotationProjectsPayload || []
     await loadDiagnosticsHistory()
   } catch (error) {
     ElMessage.error('加载配置失败')
@@ -346,6 +402,34 @@ async function exportDiagnostics() {
     window.setTimeout(loadConfig, 1000)
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || '导出诊断包失败')
+  }
+}
+
+async function activateVisualModel(entry) {
+  try {
+    const response = await systemApi.activateVisualModel(entry.modelName)
+    config.value = {
+      ...config.value,
+      ...buildVisualModelActivationConfigPatch(entry, response.config || config.value)
+    }
+    visualModelRegistry.value = await systemApi.getVisualModels()
+    ElMessage.success(`Visual model activated: ${entry.modelName}`)
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '激活视觉模型失败')
+  }
+}
+
+async function exportAnnotationDataset() {
+  try {
+    datasetExporting.value = true
+    const payload = buildDatasetExportRequest(selectedAnnotationProjectId.value)
+    const result = await annotationApi.exportProject(payload.project_id)
+    latestDatasetExportPath.value = result.data_yaml || result.dataset_root || ''
+    ElMessage.success('Dataset export completed')
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || error.message || '导出训练数据集失败')
+  } finally {
+    datasetExporting.value = false
   }
 }
 
@@ -405,6 +489,34 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 140px 140px 120px 1fr;
   gap: 10px;
+}
+
+.visual-model-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.visual-model-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.visual-model-item__name {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.visual-model-item__meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
 }
 
 .diagnostics-filters {

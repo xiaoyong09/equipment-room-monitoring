@@ -13,6 +13,8 @@
         <el-button @click="refreshDetail">刷新</el-button>
         <el-button v-if="camera.status !== 'analyzing'" type="success" @click="startAnalysis">启动分析</el-button>
         <el-button v-else type="warning" @click="stopAnalysis">停止分析</el-button>
+        <el-button @click="captureAnnotationSample">Capture Sample</el-button>
+        <el-button @click="openAnnotationWorkspace">Annotation Queue</el-button>
         <el-button @click="openCopyDialog">批量复制 ROI</el-button>
       </div>
     </div>
@@ -263,7 +265,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   ElButton,
   ElCol,
@@ -300,6 +302,7 @@ import {
 import { getCameraSnapshotEmptyText } from '@/utils/watchboardStatusPoster'
 
 const route = useRoute()
+const router = useRouter()
 
 const camera = ref(null)
 const stats = ref(null)
@@ -808,6 +811,27 @@ async function clearPreview() {
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || '结束试跑失败')
   }
+}
+
+async function captureAnnotationSample() {
+  const projectId = window.prompt('Enter annotation project id')
+  if (!projectId) {
+    return
+  }
+
+  try {
+    const item = await cameraApi.captureAnnotationSample(route.params.id, {
+      project_id: projectId,
+      filename: `${route.params.id}-sample.jpg`
+    })
+    ElMessage.success(`Sample queued: ${item.filename || item.id}`)
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '抓取标注样本失败')
+  }
+}
+
+function openAnnotationWorkspace() {
+  router.push({ name: 'AnnotationWorkspace' })
 }
 
 async function openCopyDialog() {

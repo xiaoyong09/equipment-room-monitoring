@@ -112,6 +112,15 @@ export const useCameraStore = defineStore('camera', () => {
     }
   }
 
+  async function captureAnnotationSample(id, data) {
+    try {
+      return await cameraApi.captureAnnotationSample(id, data)
+    } catch (error) {
+      console.error('Capture annotation sample failed:', error)
+      throw error
+    }
+  }
+
   return {
     cameras,
     loading,
@@ -124,6 +133,7 @@ export const useCameraStore = defineStore('camera', () => {
     startAnalysis,
     stopAnalysis,
     bulkStartAnalysis,
-    bulkStopAnalysis
+    bulkStopAnalysis,
+    captureAnnotationSample
   }
 })

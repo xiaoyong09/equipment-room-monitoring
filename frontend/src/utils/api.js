@@ -90,6 +90,8 @@ export const systemApi = {
   getHealth: () => api.get('/health'),
   getConfig: () => api.get('/config'),
   updateConfig: (data) => api.put('/config', data),
+  getVisualModels: () => api.get('/system/visual-models'),
+  activateVisualModel: (modelName) => api.post('/system/visual-models/activate', { model_name: modelName }),
   exportDiagnostics: () => api.post('/system/diagnostics/export'),
   getDiagnosticsDownloadUrl: () => '/api/system/diagnostics/download',
   getDiagnosticsHistory: (params = {}) => api.get('/system/diagnostics/history', { params }),
@@ -109,7 +111,8 @@ export const annotationApi = {
   getItems: (params = {}) => api.get('/annotations/items', { params }),
   getItem: (id) => api.get(`/annotations/items/${id}`),
   getItemImageUrl: (id) => `/api/annotations/items/${id}/image`,
-  reviewItem: (id, data) => api.post(`/annotations/items/${id}/review`, data)
+  reviewItem: (id, data) => api.post(`/annotations/items/${id}/review`, data),
+  exportProject: (projectId) => api.post(`/annotations/projects/${projectId}/export`)
 }
 
 export const voiceApi = {
