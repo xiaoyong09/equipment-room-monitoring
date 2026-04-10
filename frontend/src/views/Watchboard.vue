@@ -58,9 +58,11 @@
         <div class="hero-tile__value">{{ formatDisk(overview.storage?.free_gb) }}</div>
       </div>
       <div class="hero-tile hero-tile--amber">
+        <div class="hero-tile__label hero-tile__label--dynamic">{{ riskHeadline.label }}</div>
         <div class="hero-tile__label">失联风险设备</div>
-        <div class="hero-tile__value">{{ totalOfflineRisks }}</div>
-        <div v-if="activeRiskFilterSummary" class="hero-tile__meta">{{ activeRiskFilterSummary }}</div>
+        <div class="hero-tile__value">{{ riskHeadline.value }}</div>
+        <div v-if="riskHeadline.meta" class="hero-tile__meta">{{ riskHeadline.meta }}</div>
+        <div v-else-if="activeRiskFilterSummary" class="hero-tile__meta">{{ activeRiskFilterSummary }}</div>
       </div>
       <div class="hero-tile hero-tile--red">
         <div class="hero-tile__label">待处理报警</div>
@@ -74,6 +76,9 @@
         <span class="watchboard-card__subtitle">
           {{ snapshotPageMeta.groupLabel }} / 第 {{ snapshotPageMeta.pageIndex }} 页 / 共 {{ snapshotPageMeta.pageCount }} 页
         </span>
+      </div>
+      <div v-if="watchboardConfig.watchboard_risk_type_filter !== 'all'" class="watchboard-card__subtitle watchboard-card__subtitle--block">
+        {{ activeRiskTypeLabel }}
       </div>
       <div class="snapshot-grid">
         <RouterLink
@@ -150,7 +155,12 @@
 
       <section class="watchboard-card">
         <div class="watchboard-card__focus" :class="{ 'watchboard-card__focus--active': activeSection === 'sensors' }"></div>
-        <div class="watchboard-card__title">传感器 / 网关健康</div>
+        <div class="watchboard-card__title">
+          传感器 / 网关健康
+          <span v-if="filterScopeHint" class="watchboard-card__subtitle">
+            {{ filterScopeHint }}
+          </span>
+        </div>
         <div class="watch-list">
           <div v-for="sensor in riskySensors" :key="sensor.id" class="watch-item">
             <div>
@@ -166,7 +176,7 @@
             </div>
             <el-tag type="danger">网关风险</el-tag>
           </div>
-          <el-empty v-if="riskySensors.length === 0 && riskyGateways.length === 0" description="传感器与网关状态正常" />
+          <el-empty v-if="riskySensors.length === 0 && riskyGateways.length === 0" :description="sensorGatewayEmptyText" />
         </div>
       </section>
     </div>
@@ -179,7 +189,10 @@ import { ElButton, ElEmpty, ElMessage, ElOption, ElSelect, ElTag } from 'element
 import { useAlarmStore } from '@/stores/alarm'
 import { cameraApi, systemApi } from '@/utils/api'
 import { useOperationsStore } from '@/stores/operations'
+import { DEFAULT_WATCHBOARD_VIEW } from '@/utils/watchboardQuery'
 import {
+  buildWatchboardFilterScopeHint,
+  buildWatchboardRiskHeadline,
   buildWatchboardPosterState,
   buildWatchboardRiskFilterSummary,
   getWatchboardCameraDetailRoute,
@@ -203,15 +216,7 @@ const totalOfflineRisks = computed(() =>
   Number(overview.value.offline_risks?.gateway_count || 0)
 )
 
-const watchboardConfig = ref({
-  watchboard_page_size: 4,
-  watchboard_rotation_seconds: 8,
-  watchboard_priority_mode: 'risk_first',
-  watchboard_group_mode: 'all',
-  watchboard_filter_mode: 'all',
-  watchboard_risk_type_filter: 'all',
-  watchboard_saved_room: ''
-})
+const watchboardConfig = ref({ ...DEFAULT_WATCHBOARD_VIEW })
 
 const watchboardRooms = computed(() =>
   [...new Set((overview.value.cameras || []).map(item => item.room).filter(Boolean))]
@@ -226,10 +231,22 @@ const activeRiskFilterSummary = computed(() => buildWatchboardRiskFilterSummary(
   filteredCount: riskyCameras.value.length,
   totalCount: allRiskyCameras.value.length
 }))
+const riskHeadline = computed(() => buildWatchboardRiskHeadline({
+  riskType: watchboardConfig.value.watchboard_risk_type_filter,
+  filteredCount: riskyCameras.value.length,
+  totalCount: allRiskyCameras.value.length,
+  overallCount: totalOfflineRisks.value
+}))
+const filterScopeHint = computed(() => buildWatchboardFilterScopeHint(watchboardConfig.value.watchboard_risk_type_filter))
 const riskyCameraEmptyText = computed(() =>
   watchboardConfig.value.watchboard_risk_type_filter === 'all'
     ? '摄像头状态正常'
     : '当前筛选下暂无摄像头风险'
+)
+const sensorGatewayEmptyText = computed(() =>
+  filterScopeHint.value
+    ? `${filterScopeHint.value}；传感器与网关状态正常`
+    : '传感器与网关状态正常'
 )
 
 const baseCameras = computed(() => {
@@ -553,6 +570,10 @@ onUnmounted(() => {
   color: #cbd5e1;
 }
 
+.hero-tile--amber .hero-tile__label:not(.hero-tile__label--dynamic) {
+  display: none;
+}
+
 .hero-tile__value {
   margin-top: 10px;
   font-size: 34px;
@@ -612,6 +633,11 @@ onUnmounted(() => {
   font-size: 12px;
   color: #94a3b8;
   font-weight: 500;
+}
+
+.watchboard-card__subtitle--block {
+  display: block;
+  margin: -6px 0 12px;
 }
 
 .watch-list {

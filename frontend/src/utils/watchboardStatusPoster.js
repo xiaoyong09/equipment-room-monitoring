@@ -26,6 +26,28 @@ export function buildWatchboardRiskFilterSummary({ riskType = 'all', filteredCou
   return `当前筛选：${getWatchboardRiskTypeLabel(riskType)} ${filteredCount} / ${totalCount}`
 }
 
+export function buildWatchboardRiskHeadline({ riskType = 'all', filteredCount = 0, totalCount = 0, overallCount = 0 } = {}) {
+  if (!riskType || riskType === 'all') {
+    return {
+      label: '失联风险设备',
+      value: String(overallCount),
+      meta: ''
+    }
+  }
+  return {
+    label: '摄像头风险筛选',
+    value: `${filteredCount} / ${totalCount}`,
+    meta: getWatchboardRiskTypeLabel(riskType)
+  }
+}
+
+export function buildWatchboardFilterScopeHint(riskType = 'all') {
+  if (!riskType || riskType === 'all') {
+    return ''
+  }
+  return `摄像头筛选：${getWatchboardRiskTypeLabel(riskType)}`
+}
+
 function getPosterReasonText(status, reason) {
   if (reason === 'snapshot_unavailable') {
     return '分析链路已启动，但当前未取得快照'

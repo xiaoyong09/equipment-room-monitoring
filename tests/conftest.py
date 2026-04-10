@@ -42,6 +42,7 @@ def test_config(tmp_path, monkeypatch):
     main.sensor_service = None
     main.voice_service = None
     main.push_service = None
+    main.alarm_delivery_service = None
     main.operations_service = None
     main.config = None
     main.manager.active_connections.clear()

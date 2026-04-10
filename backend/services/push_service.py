@@ -27,6 +27,30 @@ class PushService:
         if webhook is not None:
             self.webhook = str(webhook or "").strip()
 
+    def deliver_webhook(self, webhook_url: str, payload: dict) -> dict:
+        try:
+            response = requests.post(
+                str(webhook_url or "").strip(),
+                json=payload,
+                timeout=self.timeout_seconds,
+            )
+            response.raise_for_status()
+            excerpt = response.text[:200] if response.text else ""
+            return {
+                "ok": True,
+                "status_code": response.status_code,
+                "response_excerpt": excerpt,
+                "error_message": "",
+            }
+        except requests.RequestException as exc:
+            logger.exception("Failed to deliver push notification to %s", webhook_url)
+            return {
+                "ok": False,
+                "status_code": None,
+                "response_excerpt": "",
+                "error_message": str(exc),
+            }
+
     def send_alarm_event(self, event_type: str, alarm) -> bool:
         if not self.enabled or not self.webhook:
             return False
@@ -35,15 +59,4 @@ class PushService:
             "event_type": f"alarm_{event_type}",
             "alarm": alarm.to_dict(),
         }
-
-        try:
-            response = requests.post(
-                self.webhook,
-                json=payload,
-                timeout=self.timeout_seconds,
-            )
-            response.raise_for_status()
-            return True
-        except requests.RequestException:
-            logger.exception("Failed to deliver push notification to %s", self.webhook)
-            return False
+        return bool(self.deliver_webhook(self.webhook, payload).get("ok"))

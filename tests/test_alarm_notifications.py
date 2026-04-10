@@ -41,6 +41,7 @@ class CapturingVoiceService:
 class CapturingPushService:
     initialized = []
     sent_events = []
+    targeted_events = []
 
     def __init__(self, enabled=True, webhook="", timeout_seconds=5.0):
         type(self).initialized.append({
@@ -57,6 +58,18 @@ class CapturingPushService:
             "title": alarm.title,
         })
         return True
+
+    def deliver_webhook(self, webhook_url, payload):
+        type(self).targeted_events.append({
+            "webhook_url": webhook_url,
+            "payload": payload,
+        })
+        return {
+            "ok": True,
+            "status_code": 200,
+            "response_excerpt": "accepted",
+            "error_message": "",
+        }
 
 
 @pytest.fixture
@@ -76,6 +89,29 @@ def notification_client(tmp_path, monkeypatch):
         alarm_cooldown=42,
         auth_enabled=False,
     )
+    config.alarm_contacts = [
+        {
+            "id": "ops-lead",
+            "name": "Ops Lead",
+            "role": "oncall",
+            "webhook_url": "https://callbacks.example.com/ops-lead",
+            "wechat_openid": "openid-ops-lead",
+            "enabled": True,
+        }
+    ]
+    config.alarm_dispatch_rules = [
+        {
+            "id": "temp-high-a01",
+            "name": "Temp High A01",
+            "alarm_type": "temp_high",
+            "room": "A01",
+            "source_type": "sensor",
+            "contact_ids": ["ops-lead"],
+            "priority": "critical",
+            "due_minutes": 5,
+            "enabled": True,
+        }
+    ]
 
     monkeypatch.setattr(main.SystemConfig, "load", classmethod(lambda cls, filepath: config))
     monkeypatch.setattr(main, "VoiceService", CapturingVoiceService)
@@ -85,6 +121,7 @@ def notification_client(tmp_path, monkeypatch):
     CapturingVoiceService.spoken_alarm_types.clear()
     CapturingPushService.initialized.clear()
     CapturingPushService.sent_events.clear()
+    CapturingPushService.targeted_events.clear()
 
     with TestClient(main.app) as client:
         yield client
@@ -95,6 +132,7 @@ def notification_client(tmp_path, monkeypatch):
     main.sensor_service = None
     main.voice_service = None
     main.push_service = None
+    main.alarm_delivery_service = None
     main.config = None
     main.manager.active_connections.clear()
 
@@ -130,6 +168,34 @@ def test_sensor_alarm_triggers_voice_and_push_notifications(notification_client)
     assert CapturingVoiceService.spoken_alarm_types == ["temp_high"]
     assert CapturingPushService.sent_events[0]["event_type"] == "created"
     assert CapturingPushService.sent_events[0]["alarm_type"] == "temp_high"
+
+
+def test_sensor_alarm_dispatches_targeted_webhook_to_matching_contact(notification_client):
+    sensor_payload = {
+        "name": "temperature-sensor-b",
+        "sensor_type": "temperature",
+        "device_serial": "TEMP-002",
+        "room": "A01",
+        "location": "rack-2",
+        "unit": "C",
+        "warning_high": 30,
+        "critical_high": 35,
+    }
+
+    create_response = notification_client.post("/api/sensors", json=sensor_payload)
+    assert create_response.status_code == 200
+    sensor_id = create_response.json()["id"]
+
+    report_response = notification_client.post(f"/api/sensors/{sensor_id}/report", json={"value": 36})
+    assert report_response.status_code == 200
+
+    from tests.conftest import wait_for
+
+    assert wait_for(lambda: len(CapturingPushService.targeted_events) == 1)
+    targeted = CapturingPushService.targeted_events[0]
+    assert targeted["webhook_url"] == "https://callbacks.example.com/ops-lead"
+    assert targeted["payload"]["alarm"]["alarm_type"] == "temp_high"
+    assert targeted["payload"]["recipient"]["id"] == "ops-lead"
 
 
 def test_camera_alarm_uses_runtime_alarm_cooldown(tmp_path):

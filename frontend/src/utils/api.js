@@ -75,6 +75,7 @@ export const alarmApi = {
   getActive: () => api.get('/alarms/active'),
   getPending: () => api.get('/alarms/pending'),
   get: (id) => api.get(`/alarms/${id}`),
+  getDetail: (id) => api.get(`/alarms/${id}/detail`),
   getNoteTemplates: () => api.get('/alarms/note-templates'),
   updateNoteTemplates: (items) => api.put('/alarms/note-templates', { items }),
   handle: (id, data) => api.post(`/alarms/${id}/handle`, data),

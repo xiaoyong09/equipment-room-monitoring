@@ -8,7 +8,7 @@
     "build": "vite build && python ../scripts/write_frontend_build_manifest.py --dist ./dist --source ./src",
     "preview": "vite preview",
     "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs --ignore-path .gitignore",
-    "test:unit": "node --test src/utils/roiRealtime.test.js src/utils/watchboardStatusPoster.test.js"
+    "test:unit": "node --test src/utils/roiRealtime.test.js src/utils/watchboardStatusPoster.test.js src/utils/alarmDetail.test.js src/utils/alarmDispatchConfig.test.js"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",

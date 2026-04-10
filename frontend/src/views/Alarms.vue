@@ -69,8 +69,9 @@
             {{ formatTime(row.occurred_at) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="320" fixed="right">
+        <el-table-column label="操作" width="380" fixed="right">
           <template #default="{ row }">
+            <el-button size="small" @click="openDetail(row)">详情</el-button>
             <el-button
               v-if="row.status === 'pending'"
               type="warning"
@@ -120,6 +121,97 @@
         />
       </div>
     </div>
+
+    <el-dialog v-model="detailVisible" title="报警详情" width="860px">
+      <div v-loading="detailLoading" class="alarm-detail">
+        <div class="alarm-detail__section">
+          <div class="alarm-detail__section-title">报警信息</div>
+          <div class="alarm-detail__grid">
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">标题</span>
+              <span>{{ detailData.alarm?.title || '-' }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">类型</span>
+              <span>{{ getAlarmTypeText(detailData.alarm?.alarm_type) }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">级别</span>
+              <span>{{ getLevelText(detailData.alarm?.level) }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">来源</span>
+              <span>{{ detailData.alarm?.source_name || '-' }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">机房</span>
+              <span>{{ detailData.alarm?.room || '-' }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">发生时间</span>
+              <span>{{ formatTime(detailData.alarm?.occurred_at) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="alarm-detail__section">
+          <div class="alarm-detail__section-title">现场截图</div>
+          <div v-if="detailData.alarm?.image_url" class="alarm-detail__snapshot">
+            <img :src="detailData.alarm.image_url" alt="alarm snapshot">
+          </div>
+          <div v-else class="alarm-detail__empty">
+            {{ snapshotEmptyText }}
+          </div>
+        </div>
+
+        <div class="alarm-detail__section">
+          <div class="alarm-detail__section-title">工单</div>
+          <div v-if="detailData.workOrder" class="alarm-detail__grid">
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">工单号</span>
+              <span>{{ detailData.workOrder.id }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">状态</span>
+              <span>{{ detailData.workOrder.status || '-' }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">优先级</span>
+              <span>{{ detailData.workOrder.priority || '-' }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">负责人</span>
+              <span>{{ detailData.workOrder.assignee_name || detailData.workOrder.assignee_id || '-' }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">要求完成</span>
+              <span>{{ formatTime(detailData.workOrder.due_at) }}</span>
+            </div>
+            <div class="alarm-detail__item alarm-detail__item--full">
+              <span class="alarm-detail__label">说明</span>
+              <span>{{ detailData.workOrder.description || '-' }}</span>
+            </div>
+          </div>
+          <div v-else class="alarm-detail__empty">当前报警还没有关联工单。</div>
+        </div>
+
+        <div class="alarm-detail__section">
+          <div class="alarm-detail__section-title">通知记录</div>
+          <div v-if="detailData.notifications.length" class="alarm-detail__history">
+            <div v-for="event in detailData.notifications" :key="event.id" class="alarm-detail__history-item">
+              <div class="alarm-detail__history-head">
+                <span>{{ event.recipient_name || event.recipient_id || '未命名接收人' }}</span>
+                <el-tag size="small" :type="getNotificationStatusTag(event.status)">{{ getNotificationStatusText(event.status) }}</el-tag>
+              </div>
+              <div class="alarm-detail__history-meta">
+                webhook / {{ formatTime(event.sent_at) }} / {{ event.error_message || event.response_excerpt || '-' }}
+              </div>
+            </div>
+          </div>
+          <div v-else class="alarm-detail__empty">当前报警没有通知记录。</div>
+        </div>
+      </div>
+    </el-dialog>
 
     <el-dialog v-model="assignVisible" title="转派报警" width="420px">
       <el-form :model="assignForm" label-width="90px">
@@ -183,6 +275,7 @@ import {
 import { alarmApi } from '@/utils/api'
 import { useAlarmStore } from '@/stores/alarm'
 import { useAuthStore } from '@/stores/auth'
+import { getAlarmSnapshotEmptyText, getNotificationStatusText, normalizeAlarmDetail } from '@/utils/alarmDetail'
 import { getAlarmRoiSummary, getSeverityTagType, getSeverityText } from '@/utils/roiRealtime'
 
 const alarmStore = useAlarmStore()
@@ -195,6 +288,10 @@ const total = computed(() => alarmStore.total)
 const statusFilter = ref('')
 const currentPage = ref(1)
 const pageSize = ref(20)
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detailData = ref(normalizeAlarmDetail())
+const snapshotEmptyText = computed(() => getAlarmSnapshotEmptyText(detailData.value))
 
 const assignVisible = ref(false)
 const assignId = ref(null)
@@ -236,6 +333,20 @@ async function fetchAlarms() {
     limit: pageSize.value,
     offset: (currentPage.value - 1) * pageSize.value
   })
+}
+
+async function openDetail(alarm) {
+  detailVisible.value = true
+  detailLoading.value = true
+  detailData.value = normalizeAlarmDetail()
+  try {
+    detailData.value = normalizeAlarmDetail(await alarmApi.getDetail(alarm.id))
+  } catch (error) {
+    detailVisible.value = false
+    ElMessage.error(error.response?.data?.detail || '加载报警详情失败')
+  } finally {
+    detailLoading.value = false
+  }
 }
 
 async function handleAlarm(alarm) {
@@ -384,6 +495,11 @@ function getStatusText(status) {
   return map[status] || status
 }
 
+function getNotificationStatusTag(status) {
+  const map = { sent: 'success', failed: 'danger', skipped: 'info' }
+  return map[status] || 'warning'
+}
+
 function formatTime(value) {
   if (!value) {
     return '-'
@@ -453,5 +569,94 @@ onMounted(() => {
 
 .template-category {
   width: 160px;
+}
+
+.alarm-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.alarm-detail__section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.alarm-detail__section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.alarm-detail__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.alarm-detail__item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+.alarm-detail__item--full {
+  grid-column: 1 / -1;
+}
+
+.alarm-detail__label {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.alarm-detail__snapshot {
+  padding: 12px;
+  border-radius: 12px;
+  background: #0f172a;
+}
+
+.alarm-detail__snapshot img {
+  display: block;
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.alarm-detail__empty {
+  padding: 14px;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #64748b;
+}
+
+.alarm-detail__history {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.alarm-detail__history-item {
+  padding: 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.alarm-detail__history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.alarm-detail__history-meta {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #64748b;
 }
 </style>
