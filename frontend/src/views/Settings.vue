@@ -75,11 +75,84 @@
         <el-form-item label="Webhook 地址">
           <el-input v-model="config.push_webhook" placeholder="https://example.com/webhook" />
         </el-form-item>
+        <el-form-item label="报警截图目录">
+          <el-input v-model="config.alarm_snapshot_dir" placeholder="./data/alarm_snapshots" />
+        </el-form-item>
         <el-form-item label="报警冷却(秒)">
           <el-input-number v-model="config.alarm_cooldown" :min="0" :max="3600" />
         </el-form-item>
         <el-form-item label="超时提醒(分钟)">
           <el-input-number v-model="config.alarm_ack_timeout_minutes" :min="1" :max="240" />
+        </el-form-item>
+
+        <el-divider content-position="left">Dispatch Contacts</el-divider>
+        <div class="dispatch-list">
+          <div v-for="(contact, index) in config.alarm_contacts" :key="contact.id || index" class="dispatch-card">
+            <div class="dispatch-card__grid">
+              <el-input v-model="contact.name" placeholder="Name" />
+              <el-input v-model="contact.id" placeholder="ID" />
+              <el-input v-model="contact.role" placeholder="Role" />
+              <el-switch v-model="contact.enabled" />
+              <el-input v-model="contact.webhook_url" placeholder="Webhook URL" />
+              <el-input v-model="contact.wechat_openid" placeholder="Reserved WeChat OpenID" />
+            </div>
+            <div class="dispatch-card__actions">
+              <el-button type="danger" text @click="removeAlarmContact(index)">Remove</el-button>
+            </div>
+          </div>
+        </div>
+        <el-form-item>
+          <el-button @click="addAlarmContact">Add Contact</el-button>
+        </el-form-item>
+
+        <el-divider content-position="left">Dispatch Rules</el-divider>
+        <div class="dispatch-list">
+          <div v-for="(rule, index) in config.alarm_dispatch_rules" :key="rule.id || index" class="dispatch-card">
+            <div class="dispatch-card__grid dispatch-card__grid--rule">
+              <el-input v-model="rule.name" placeholder="Rule Name" />
+              <el-input v-model="rule.id" placeholder="Rule ID" />
+              <el-input v-model="rule.alarm_type" placeholder="Alarm Type (optional)" />
+              <el-input v-model="rule.room" placeholder="Room (optional)" />
+              <el-input v-model="rule.source_type" placeholder="Source Type (optional)" />
+              <el-input v-model="rule.priority" placeholder="Priority" />
+              <el-input-number v-model="rule.due_minutes" :min="1" :max="240" />
+              <el-switch v-model="rule.enabled" />
+              <el-select v-model="rule.contact_ids" multiple filterable class="dispatch-card__contact-select" placeholder="Target Contacts">
+                <el-option
+                  v-for="contact in availableAlarmContacts"
+                  :key="contact.id"
+                  :label="`${contact.name || contact.id} (${contact.id})`"
+                  :value="contact.id"
+                />
+              </el-select>
+            </div>
+            <div class="dispatch-card__actions">
+              <el-button type="danger" text @click="removeDispatchRule(index)">Remove</el-button>
+            </div>
+          </div>
+        </div>
+        <el-form-item>
+          <el-button @click="addDispatchRule">Add Rule</el-button>
+        </el-form-item>
+
+        <el-divider content-position="left">WeChat (Reserved)</el-divider>
+        <div class="dispatch-help">
+          Current on-site delivery still uses contact webhook URLs. These fields are reserved for a later official-account cutover.
+        </div>
+        <el-form-item label="Enable WeChat">
+          <el-switch v-model="config.wechat_enabled" />
+        </el-form-item>
+        <el-form-item label="App ID">
+          <el-input v-model="config.wechat_app_id" placeholder="Reserved" />
+        </el-form-item>
+        <el-form-item label="App Secret">
+          <el-input v-model="config.wechat_app_secret" placeholder="Reserved" show-password />
+        </el-form-item>
+        <el-form-item label="Template ID">
+          <el-input v-model="config.wechat_template_id" placeholder="Reserved" />
+        </el-form-item>
+        <el-form-item label="Mini Program AppID">
+          <el-input v-model="config.wechat_miniprogram_appid" placeholder="Reserved" />
         </el-form-item>
 
         <el-divider content-position="left">语音配置</el-divider>
@@ -259,6 +332,12 @@ import {
 import { alarmApi, annotationApi, systemApi, voiceApi } from '@/utils/api'
 import { useOperationsStore } from '@/stores/operations'
 import {
+  buildAlarmDispatchConfigPatch,
+  createEmptyAlarmContact,
+  createEmptyDispatchRule,
+  validateAlarmDispatchConfig
+} from '@/utils/alarmDispatchConfig'
+import {
   buildDatasetExportRequest,
   buildVisualModelActivationConfigPatch,
   formatVisualModelRegistryEntries
@@ -289,6 +368,7 @@ const selectedAnnotationProjectId = ref('')
 const latestDatasetExportPath = ref('')
 const datasetExporting = ref(false)
 const visualModelEntries = computed(() => formatVisualModelRegistryEntries(visualModelRegistry.value))
+const availableAlarmContacts = computed(() => (config.value.alarm_contacts || []).filter(item => item?.id))
 
 const config = ref({
   host: '0.0.0.0',
@@ -309,6 +389,14 @@ const config = ref({
   tts_enabled: false,
   voice_volume: 0.8,
   push_webhook: '',
+  alarm_snapshot_dir: './data/alarm_snapshots',
+  alarm_contacts: [],
+  alarm_dispatch_rules: [],
+  wechat_enabled: false,
+  wechat_app_id: '',
+  wechat_app_secret: '',
+  wechat_template_id: '',
+  wechat_miniprogram_appid: '',
   camera_offline_after_seconds: 30,
   sensor_offline_after_seconds: 300,
   gateway_offline_after_seconds: 300,
@@ -358,7 +446,12 @@ async function loadConfig() {
       systemApi.getVisualModels(),
       annotationApi.getProjects()
     ])
-    config.value = { ...config.value, ...data }
+    const alarmDispatchPatch = buildAlarmDispatchConfigPatch(data || {})
+    config.value = {
+      ...config.value,
+      ...data,
+      ...alarmDispatchPatch
+    }
     noteTemplates.value = templatePayload.items || []
     cleanupStatus.value = cleanupPayload || cleanupStatus.value
     visualModelRegistry.value = visualModelsPayload || visualModelRegistry.value
@@ -372,15 +465,26 @@ async function loadConfig() {
 }
 
 async function saveConfig() {
-  loading.value = true
   try {
-    await Promise.all([
-      systemApi.updateConfig(config.value),
+    const alarmDispatchPatch = buildAlarmDispatchConfigPatch(config.value)
+    validateAlarmDispatchConfig(alarmDispatchPatch)
+    const nextConfig = {
+      ...config.value,
+      ...alarmDispatchPatch
+    }
+    loading.value = true
+    const [savedConfig] = await Promise.all([
+      systemApi.updateConfig(nextConfig),
       alarmApi.updateNoteTemplates(noteTemplates.value)
     ])
+    config.value = {
+      ...config.value,
+      ...savedConfig,
+      ...buildAlarmDispatchConfigPatch(savedConfig)
+    }
     ElMessage.success('配置保存成功')
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '保存配置失败')
+    ElMessage.error(error.response?.data?.detail || error.message || '保存配置失败')
   } finally {
     loading.value = false
   }
@@ -472,6 +576,22 @@ function formatTime(value) {
   return new Date(value).toLocaleString('zh-CN')
 }
 
+function addAlarmContact() {
+  config.value.alarm_contacts.push(createEmptyAlarmContact())
+}
+
+function removeAlarmContact(index) {
+  config.value.alarm_contacts.splice(index, 1)
+}
+
+function addDispatchRule() {
+  config.value.alarm_dispatch_rules.push(createEmptyDispatchRule())
+}
+
+function removeDispatchRule(index) {
+  config.value.alarm_dispatch_rules.splice(index, 1)
+}
+
 onMounted(() => {
   loadConfig()
 })
@@ -517,6 +637,48 @@ onMounted(() => {
   margin-top: 4px;
   font-size: 12px;
   color: #64748b;
+}
+
+.dispatch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.dispatch-card {
+  padding: 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.dispatch-card__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: center;
+}
+
+.dispatch-card__grid--rule {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.dispatch-card__contact-select {
+  grid-column: 1 / -1;
+}
+
+.dispatch-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.dispatch-help {
+  margin-bottom: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 
 .diagnostics-filters {
@@ -576,6 +738,11 @@ onMounted(() => {
 
 @media (max-width: 900px) {
   .note-template-item {
+    grid-template-columns: 1fr;
+  }
+
+  .dispatch-card__grid,
+  .dispatch-card__grid--rule {
     grid-template-columns: 1fr;
   }
 }

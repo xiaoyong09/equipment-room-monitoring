@@ -13,6 +13,8 @@ from contextlib import contextmanager
 from ..models.camera import Camera, CameraStatus, CameraType
 from ..models.sensor import Sensor, SensorStatus, SensorType, SensorData, SensorGateway
 from ..models.alarm import Alarm, AlarmStatus, AlarmType, AlarmLevel
+from ..models.notification import NotificationEvent
+from ..models.work_order import WorkOrder
 
 
 class DatabaseService:
@@ -155,6 +157,43 @@ class DatabaseService:
                     updated_at TEXT
                 )
             """)
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS work_orders (
+                    id TEXT PRIMARY KEY,
+                    alarm_id TEXT NOT NULL UNIQUE,
+                    status TEXT NOT NULL,
+                    priority TEXT DEFAULT 'warning',
+                    title TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    assignee_id TEXT DEFAULT '',
+                    assignee_name TEXT DEFAULT '',
+                    assigned_by TEXT DEFAULT 'system',
+                    due_at TEXT,
+                    started_at TEXT,
+                    resolved_at TEXT,
+                    resolution_note TEXT DEFAULT '',
+                    snapshot_path TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS notification_events (
+                    id TEXT PRIMARY KEY,
+                    alarm_id TEXT NOT NULL,
+                    work_order_id TEXT DEFAULT '',
+                    channel TEXT DEFAULT 'webhook',
+                    recipient_id TEXT DEFAULT '',
+                    recipient_name TEXT DEFAULT '',
+                    status TEXT DEFAULT 'pending',
+                    request_payload TEXT DEFAULT '{}',
+                    response_excerpt TEXT DEFAULT '',
+                    error_message TEXT DEFAULT '',
+                    sent_at TEXT NOT NULL
+                )
+            """)
             
             # 传感器数据历史表
             cursor.execute("""
@@ -187,6 +226,9 @@ class DatabaseService:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_alarms_status ON alarms(status)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_alarms_source ON alarms(source_id)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_alarms_occurred ON alarms(occurred_at)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_work_orders_alarm ON work_orders(alarm_id)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_notification_events_alarm ON notification_events(alarm_id)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_notification_events_work_order ON notification_events(work_order_id)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_sensor_data ON sensor_data_history(sensor_id, timestamp)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_gateway_poll_events_gateway ON gateway_poll_events(gateway_id, created_at)")
             cursor.execute("""
@@ -846,3 +888,94 @@ class DatabaseService:
                     pass
         
         return Alarm.from_dict(data)
+
+    def save_work_order(self, work_order: WorkOrder) -> bool:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO work_orders
+                (id, alarm_id, status, priority, title, description, assignee_id, assignee_name,
+                 assigned_by, due_at, started_at, resolved_at, resolution_note, snapshot_path,
+                 created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    work_order.id,
+                    work_order.alarm_id,
+                    work_order.status.value,
+                    work_order.priority,
+                    work_order.title,
+                    work_order.description,
+                    work_order.assignee_id,
+                    work_order.assignee_name,
+                    work_order.assigned_by,
+                    work_order.due_at.isoformat() if work_order.due_at else None,
+                    work_order.started_at.isoformat() if work_order.started_at else None,
+                    work_order.resolved_at.isoformat() if work_order.resolved_at else None,
+                    work_order.resolution_note,
+                    work_order.snapshot_path,
+                    work_order.created_at.isoformat(),
+                    datetime.now().isoformat(),
+                ),
+            )
+            return True
+
+    def get_work_order_by_alarm(self, alarm_id: str) -> Optional[WorkOrder]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM work_orders WHERE alarm_id = ?", (alarm_id,))
+            row = cursor.fetchone()
+            if row:
+                return self._row_to_work_order(row)
+        return None
+
+    def save_notification_event(self, event: NotificationEvent) -> bool:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO notification_events
+                (id, alarm_id, work_order_id, channel, recipient_id, recipient_name, status,
+                 request_payload, response_excerpt, error_message, sent_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event.id,
+                    event.alarm_id,
+                    event.work_order_id,
+                    event.channel,
+                    event.recipient_id,
+                    event.recipient_name,
+                    event.status,
+                    json.dumps(event.request_payload or {}),
+                    event.response_excerpt,
+                    event.error_message,
+                    event.sent_at.isoformat(),
+                ),
+            )
+            return True
+
+    def list_notification_events(self, alarm_id: str = "", work_order_id: str = "") -> List[NotificationEvent]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            sql = "SELECT * FROM notification_events WHERE 1=1"
+            params = []
+            if alarm_id:
+                sql += " AND alarm_id = ?"
+                params.append(alarm_id)
+            if work_order_id:
+                sql += " AND work_order_id = ?"
+                params.append(work_order_id)
+            sql += " ORDER BY sent_at ASC"
+            cursor.execute(sql, params)
+            return [self._row_to_notification_event(row) for row in cursor.fetchall()]
+
+    def _row_to_work_order(self, row: sqlite3.Row) -> WorkOrder:
+        data = dict(row)
+        return WorkOrder.from_dict(data)
+
+    def _row_to_notification_event(self, row: sqlite3.Row) -> NotificationEvent:
+        data = dict(row)
+        data["request_payload"] = json.loads(data.get("request_payload", "{}") or "{}")
+        return NotificationEvent.from_dict(data)

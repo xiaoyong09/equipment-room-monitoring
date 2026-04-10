@@ -18,12 +18,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from backend.services.database import DatabaseService
 from backend.services.alarm_service import AlarmService
+from backend.services.alarm_delivery_service import AlarmDeliveryService
+from backend.services.alarm_snapshot_service import AlarmSnapshotService
 from backend.services.annotation_service import AnnotationService
 from backend.services.camera_service import CameraService
 from backend.core.gateway_adapter import gateway_adapter_registry
 from backend.services.gateway_service import GatewayService
 from backend.services.operations_service import OperationsService
 from backend.services.push_service import PushService
+from backend.services.work_order_service import WorkOrderService
 from backend.core.deployment import (
     collect_delivery_readiness,
     ensure_runtime_directories,
@@ -51,7 +54,7 @@ from backend.core.security import (
 )
 from backend.services.sensor_service import SensorService
 from backend.services.voice_service import VoiceService
-from backend.models.config import SystemConfig
+from backend.models.config import SystemConfig, validate_alarm_delivery_config
 from backend.models.model_registry import load_visual_model_registry, set_active_visual_model
 from backend.models.camera import CameraConfig, CameraIndicator, CameraMeter, CameraROI, CameraType
 from backend.models.sensor import SensorType
@@ -66,6 +69,7 @@ sensor_service: Optional[SensorService] = None
 gateway_service: Optional[GatewayService] = None
 voice_service: Optional[VoiceService] = None
 push_service: Optional[PushService] = None
+alarm_delivery_service: Optional[AlarmDeliveryService] = None
 operations_service: Optional[OperationsService] = None
 config: Optional[SystemConfig] = None
 logger = logging.getLogger("monitoring.main")
@@ -198,6 +202,16 @@ def register_alarm_event_handlers(alarm_service: AlarmService, loop: asyncio.Abs
 
     def make_callback(event_type: str):
         def callback(alarm):
+            if event_type == "created" and alarm_delivery_service:
+                try:
+                    alarm_delivery_service.handle_created_alarm(alarm)
+                except Exception:
+                    logger.exception("Failed to enrich created alarm")
+            elif event_type in {"updated", "resolved", "closed", "ignored"} and alarm_delivery_service:
+                try:
+                    alarm_delivery_service.sync_alarm_status(alarm)
+                except Exception:
+                    logger.exception("Failed to sync alarm work order")
             try:
                 future = asyncio.run_coroutine_threadsafe(
                     manager.broadcast(build_alarm_event(event_type, alarm)),
@@ -236,7 +250,7 @@ def register_camera_roi_event_handlers(camera_service: CameraService, loop: asyn
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global db_service, alarm_service, annotation_service, camera_service, sensor_service, gateway_service, voice_service, push_service, operations_service, config
+    global db_service, alarm_service, annotation_service, camera_service, sensor_service, gateway_service, voice_service, push_service, alarm_delivery_service, operations_service, config
     
     # 鍚姩鏃跺垵濮嬪寲鏈嶅姟
     logger.info("Initializing services")
@@ -266,6 +280,16 @@ async def lifespan(app: FastAPI):
     push_service = PushService(
         enabled=config.enable_push,
         webhook=config.push_webhook,
+    )
+    snapshot_service = AlarmSnapshotService(getattr(config, "alarm_snapshot_dir", "./data/alarm_snapshots"))
+    work_order_service = WorkOrderService(db_service, system_config=config)
+    alarm_delivery_service = AlarmDeliveryService(
+        db=db_service,
+        camera_service=camera_service,
+        push_service=push_service,
+        snapshot_service=snapshot_service,
+        work_order_service=work_order_service,
+        system_config=config,
     )
     operations_service = OperationsService(
         db=db_service,
@@ -304,6 +328,7 @@ async def lifespan(app: FastAPI):
         operations_service = None
     gateway_service = None
     push_service = None
+    alarm_delivery_service = None
     logger.info("Services stopped")
 
 
@@ -476,11 +501,19 @@ async def update_config(config_data: dict):
     global config
     if not config:
         raise HTTPException(status_code=500, detail="閰嶇疆鏈垵濮嬪寲")
-    
+
+    merged_config = config.to_dict()
     for key, value in config_data.items():
         if hasattr(config, key):
-            setattr(config, key, value)
-    
+            merged_config[key] = value
+
+    try:
+        next_config = SystemConfig.from_dict(merged_config)
+        validate_alarm_delivery_config(next_config.alarm_contacts, next_config.alarm_dispatch_rules)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    config = next_config
     config.save(get_config_path())
     if camera_service:
         camera_service.system_config = config
@@ -498,6 +531,8 @@ async def update_config(config_data: dict):
             enabled=config.enable_push,
             webhook=config.push_webhook,
         )
+    if alarm_delivery_service:
+        alarm_delivery_service.configure(config)
     if operations_service:
         operations_service.system_config = config
         operations_service.config_path = get_config_path()
@@ -1345,6 +1380,51 @@ async def get_alarm(alarm_id: str):
     if not alarm:
         raise HTTPException(status_code=404, detail="Alarm not found")
     return alarm.to_dict()
+
+
+@app.get("/api/alarms/{alarm_id}/detail")
+async def get_alarm_detail(alarm_id: str):
+    if not alarm_service or not db_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+
+    alarm = alarm_service.get_alarm(alarm_id)
+    if not alarm:
+        raise HTTPException(status_code=404, detail="Alarm not found")
+
+    alarm_payload = alarm.to_dict()
+    workflow = alarm.data.get("workflow") if isinstance(alarm.data, dict) else {}
+    if isinstance(workflow, dict):
+        alarm_payload["workflow"] = dict(workflow)
+
+    work_order = db_service.get_work_order_by_alarm(alarm_id)
+    notifications = db_service.list_notification_events(alarm_id=alarm_id)
+    return {
+        "alarm": alarm_payload,
+        "work_order": work_order.to_dict() if work_order else None,
+        "notifications": [item.to_dict() for item in notifications],
+    }
+
+
+@app.get("/api/alarms/{alarm_id}/image")
+async def get_alarm_image(alarm_id: str):
+    if not alarm_service:
+        raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
+
+    alarm = alarm_service.get_alarm(alarm_id)
+    if not alarm:
+        raise HTTPException(status_code=404, detail="Alarm not found")
+
+    snapshot_path = ""
+    if isinstance(alarm.data, dict):
+        snapshot_path = str(alarm.data.get("snapshot_path", "")).strip()
+    if not snapshot_path:
+        raise HTTPException(status_code=404, detail="Alarm snapshot not found")
+
+    image_path = Path(snapshot_path)
+    if not image_path.exists():
+        raise HTTPException(status_code=404, detail="Alarm snapshot not found")
+
+    return FileResponse(image_path, media_type="image/jpeg", filename=image_path.name)
 
 
 @app.post("/api/alarms/{alarm_id}/handle")

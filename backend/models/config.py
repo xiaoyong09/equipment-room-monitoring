@@ -15,6 +15,10 @@ DEFAULT_ALARM_NOTE_TEMPLATES = [
     {"key": "onsite_confirmed", "label": "现场确认", "note": "现场已确认原因并完成处置。"},
 ]
 
+DEFAULT_ALARM_SNAPSHOT_DIR = "./data/alarm_snapshots"
+DEFAULT_ALARM_DISPATCH_DUE_MINUTES = 30
+DEFAULT_ALARM_DISPATCH_PRIORITY = "warning"
+
 
 def _parse_datetime(value: Any, fallback: datetime) -> datetime:
     if isinstance(value, datetime):
@@ -25,6 +29,127 @@ def _parse_datetime(value: Any, fallback: datetime) -> datetime:
         except ValueError:
             return fallback
     return fallback
+
+
+def _normalize_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _normalize_alarm_snapshot_dir(value: Any) -> str:
+    normalized = _normalize_text(value)
+    return normalized or DEFAULT_ALARM_SNAPSHOT_DIR
+
+
+def _normalize_due_minutes(value: Any) -> int:
+    if value in (None, ""):
+        return DEFAULT_ALARM_DISPATCH_DUE_MINUTES
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_ALARM_DISPATCH_DUE_MINUTES
+
+
+def _normalize_enabled(value: Any, default: bool = True) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value).strip().lower() not in {"", "0", "false", "no", "off"}
+
+
+def _normalize_contact_ids(value: Any) -> List[str]:
+    if isinstance(value, list):
+        raw_items = value
+    elif value in (None, ""):
+        raw_items = []
+    else:
+        raw_items = [value]
+
+    result: List[str] = []
+    for item in raw_items:
+        normalized = _normalize_text(item)
+        if normalized and normalized not in result:
+            result.append(normalized)
+    return result
+
+
+def normalize_alarm_contacts(items: Any) -> List[Dict[str, Any]]:
+    normalized_contacts: List[Dict[str, Any]] = []
+    for raw_item in list(items or []):
+        item = dict(raw_item or {})
+        normalized_contacts.append(
+            {
+                "id": _normalize_text(item.get("id")),
+                "name": _normalize_text(item.get("name")),
+                "role": _normalize_text(item.get("role")),
+                "webhook_url": _normalize_text(item.get("webhook_url")),
+                "wechat_openid": _normalize_text(item.get("wechat_openid")),
+                "enabled": _normalize_enabled(item.get("enabled"), default=True),
+            }
+        )
+    return normalized_contacts
+
+
+def normalize_alarm_dispatch_rules(items: Any) -> List[Dict[str, Any]]:
+    normalized_rules: List[Dict[str, Any]] = []
+    for raw_item in list(items or []):
+        item = dict(raw_item or {})
+        priority = _normalize_text(item.get("priority")) or DEFAULT_ALARM_DISPATCH_PRIORITY
+        normalized_rules.append(
+            {
+                "id": _normalize_text(item.get("id")),
+                "name": _normalize_text(item.get("name")),
+                "alarm_type": _normalize_text(item.get("alarm_type")),
+                "room": _normalize_text(item.get("room")),
+                "source_type": _normalize_text(item.get("source_type")),
+                "contact_ids": _normalize_contact_ids(item.get("contact_ids")),
+                "priority": priority,
+                "due_minutes": _normalize_due_minutes(item.get("due_minutes")),
+                "enabled": _normalize_enabled(item.get("enabled"), default=True),
+            }
+        )
+    return normalized_rules
+
+
+def validate_alarm_delivery_config(contacts: List[Dict[str, Any]], rules: List[Dict[str, Any]]) -> None:
+    seen_contact_ids = set()
+    enabled_contact_ids = set()
+
+    for contact in contacts:
+        contact_id = contact["id"]
+        if not contact_id:
+            raise ValueError("Alarm contact id is required.")
+        if contact_id in seen_contact_ids:
+            raise ValueError(f"Duplicate alarm contact id: {contact_id}")
+        seen_contact_ids.add(contact_id)
+        if contact["enabled"]:
+            if not contact["webhook_url"]:
+                raise ValueError(f"Enabled alarm contact '{contact_id}' requires a webhook URL.")
+            enabled_contact_ids.add(contact_id)
+
+    seen_rule_ids = set()
+    for rule in rules:
+        rule_id = rule["id"]
+        if not rule_id:
+            raise ValueError("Alarm dispatch rule id is required.")
+        if rule_id in seen_rule_ids:
+            raise ValueError(f"Duplicate alarm dispatch rule id: {rule_id}")
+        seen_rule_ids.add(rule_id)
+
+        if not rule["enabled"]:
+            continue
+
+        if rule["due_minutes"] < 1:
+            raise ValueError(f"Alarm dispatch rule '{rule_id}' requires due_minutes >= 1.")
+        if not rule["contact_ids"]:
+            raise ValueError(f"Alarm dispatch rule '{rule_id}' requires at least one contact.")
+
+        missing_contact_ids = [contact_id for contact_id in rule["contact_ids"] if contact_id not in enabled_contact_ids]
+        if missing_contact_ids:
+            missing = ", ".join(missing_contact_ids)
+            raise ValueError(f"Alarm dispatch rule '{rule_id}' references unavailable contacts: {missing}")
 
 
 @dataclass
@@ -54,6 +179,14 @@ class SystemConfig:
     voice_volume: float = 0.8
 
     push_webhook: str = ""
+    alarm_snapshot_dir: str = DEFAULT_ALARM_SNAPSHOT_DIR
+    alarm_contacts: List[Dict[str, Any]] = field(default_factory=list)
+    alarm_dispatch_rules: List[Dict[str, Any]] = field(default_factory=list)
+    wechat_enabled: bool = False
+    wechat_app_id: str = ""
+    wechat_app_secret: str = ""
+    wechat_template_id: str = ""
+    wechat_miniprogram_appid: str = ""
     alarm_note_templates: List[Dict[str, str]] = field(default_factory=lambda: [dict(item) for item in DEFAULT_ALARM_NOTE_TEMPLATES])
     camera_offline_after_seconds: int = 30
     sensor_offline_after_seconds: int = 300
@@ -109,6 +242,14 @@ class SystemConfig:
             "tts_enabled": self.tts_enabled,
             "voice_volume": self.voice_volume,
             "push_webhook": self.push_webhook,
+            "alarm_snapshot_dir": _normalize_alarm_snapshot_dir(self.alarm_snapshot_dir),
+            "alarm_contacts": normalize_alarm_contacts(self.alarm_contacts),
+            "alarm_dispatch_rules": normalize_alarm_dispatch_rules(self.alarm_dispatch_rules),
+            "wechat_enabled": self.wechat_enabled,
+            "wechat_app_id": self.wechat_app_id,
+            "wechat_app_secret": self.wechat_app_secret,
+            "wechat_template_id": self.wechat_template_id,
+            "wechat_miniprogram_appid": self.wechat_miniprogram_appid,
             "alarm_note_templates": [dict(item) for item in self.alarm_note_templates],
             "camera_offline_after_seconds": self.camera_offline_after_seconds,
             "sensor_offline_after_seconds": self.sensor_offline_after_seconds,
@@ -152,6 +293,9 @@ class SystemConfig:
         normalized["updated_at"] = _parse_datetime(normalized.get("updated_at"), now)
         normalized["cors_allowed_origins"] = list(normalized.get("cors_allowed_origins") or [])
         normalized["trusted_hosts"] = list(normalized.get("trusted_hosts") or [])
+        normalized["alarm_snapshot_dir"] = _normalize_alarm_snapshot_dir(normalized.get("alarm_snapshot_dir"))
+        normalized["alarm_contacts"] = normalize_alarm_contacts(normalized.get("alarm_contacts") or [])
+        normalized["alarm_dispatch_rules"] = normalize_alarm_dispatch_rules(normalized.get("alarm_dispatch_rules") or [])
         normalized["alarm_note_templates"] = [dict(item) for item in (normalized.get("alarm_note_templates") or DEFAULT_ALARM_NOTE_TEMPLATES)]
         normalized["visual_model_labels"] = list(normalized.get("visual_model_labels") or [])
         allowed_fields = set(cls.__dataclass_fields__.keys())

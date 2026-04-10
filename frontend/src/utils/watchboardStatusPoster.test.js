@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  buildWatchboardFilterScopeHint,
+  buildWatchboardRiskHeadline,
   buildWatchboardPosterState,
   buildWatchboardRiskFilterSummary,
   getWatchboardCameraDetailRoute,
@@ -27,7 +29,7 @@ test('buildWatchboardPosterState returns standby poster content for online non-a
       is_offline_risk: false,
       last_frame_at: null,
       last_analyze_at: null,
-      frame_read_failures: 0
+      frameReadFailures: 0
     },
     {
       available: false,
@@ -146,4 +148,20 @@ test('buildWatchboardRiskFilterSummary omits summary for all risks and formats f
     buildWatchboardRiskFilterSummary({ riskType: 'stale_frame', filteredCount: 2, totalCount: 5 }),
     '当前筛选：长时间无新帧 2 / 5'
   )
+})
+
+test('buildWatchboardRiskHeadline keeps global totals for all risks and switches to filtered camera counts when narrowed', () => {
+  assert.deepEqual(
+    buildWatchboardRiskHeadline({ riskType: 'all', filteredCount: 3, totalCount: 5, overallCount: 8 }),
+    { label: '失联风险设备', value: '8', meta: '' }
+  )
+  assert.deepEqual(
+    buildWatchboardRiskHeadline({ riskType: 'stale_frame', filteredCount: 2, totalCount: 5, overallCount: 8 }),
+    { label: '摄像头风险筛选', value: '2 / 5', meta: '长时间无新帧' }
+  )
+})
+
+test('buildWatchboardFilterScopeHint is empty for all risks and formats scoped hints for narrowed camera views', () => {
+  assert.equal(buildWatchboardFilterScopeHint('all'), '')
+  assert.equal(buildWatchboardFilterScopeHint('stale_frame'), '摄像头筛选：长时间无新帧')
 })
