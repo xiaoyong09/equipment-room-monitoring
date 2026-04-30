@@ -35,26 +35,43 @@
         <el-form-item label="Active Model">
           <el-input v-model="config.visual_model_name" placeholder="No active visual model" readonly />
         </el-form-item>
+        <el-form-item label="Active Stage">
+          <el-input :model-value="activeVisualModelStageText" placeholder="No active visual model" readonly />
+        </el-form-item>
+        <el-form-item label="Active Labels">
+          <div class="visual-model-tags">
+            <el-tag v-for="label in config.visual_model_labels" :key="label" size="small">{{ label }}</el-tag>
+            <span v-if="(config.visual_model_labels || []).length === 0" class="diagnostics-empty">No labels registered.</span>
+          </div>
+        </el-form-item>
+        <el-form-item label="Active Metrics">
+          <el-input :model-value="activeVisualModelMetricSummary" placeholder="No metrics yet" readonly />
+        </el-form-item>
         <el-form-item label="Metrics Path">
           <el-input v-model="config.visual_model_metrics_path" placeholder="No metrics yet" readonly />
         </el-form-item>
         <el-form-item label="Registry Entries">
           <div class="visual-model-list">
             <div v-for="entry in visualModelEntries" :key="entry.modelName" class="visual-model-item">
-              <div>
-                <div class="visual-model-item__name">{{ entry.modelName }}</div>
+              <div class="visual-model-item__body">
+                <div class="visual-model-item__title">
+                  <span class="visual-model-item__name">{{ entry.modelName }}</span>
+                  <el-tag size="small" :type="entry.stage === 'production' ? 'success' : 'warning'">{{ entry.stageText }}</el-tag>
+                  <el-tag v-if="entry.isActive" size="small" type="primary">当前使用</el-tag>
+                </div>
                 <div class="visual-model-item__meta">{{ entry.modelPath }}</div>
+                <div class="visual-model-item__meta">Labels: {{ entry.labels.join(', ') || '-' }}</div>
+                <div class="visual-model-item__meta">Metrics: {{ entry.metricSummary }}</div>
+                <div class="visual-model-item__meta">Report: {{ entry.evaluationReportPath || '-' }}</div>
+                <div class="visual-model-item__meta">Training Output: {{ entry.trainingOutputDir || '-' }}</div>
               </div>
-              <el-button
-                size="small"
-                :type="entry.isActive ? 'success' : 'primary'"
-                :plain="!entry.isActive"
-                @click="activateVisualModel(entry)"
-              >
-                {{ entry.isActive ? 'Active' : 'Activate' }}
-              </el-button>
+              <div class="visual-model-item__actions">
+                <el-button size="small" :type="entry.isActive && entry.stage === 'pilot' ? 'warning' : 'primary'" :plain="!(entry.isActive && entry.stage === 'pilot')" @click="activateVisualModel(entry, 'pilot')">试点</el-button>
+                <el-button size="small" :type="entry.isActive && entry.stage === 'production' ? 'success' : 'primary'" :plain="!(entry.isActive && entry.stage === 'production')" @click="activateVisualModel(entry, 'production')">正式</el-button>
+              </div>
             </div>
             <div v-if="visualModelEntries.length === 0" class="diagnostics-empty">No registered visual models.</div>
+            <el-button :disabled="!canRollbackVisualModel" @click="rollbackVisualModel">回滚上一模型</el-button>
           </div>
         </el-form-item>
         <el-form-item label="Export Dataset">
@@ -333,7 +350,8 @@ import {
   ElPagination,
   ElSelect,
   ElSlider,
-  ElSwitch
+  ElSwitch,
+  ElTag
 } from 'element-plus'
 import { alarmApi, annotationApi, systemApi, voiceApi } from '@/utils/api'
 import { useOperationsStore } from '@/stores/operations'
@@ -346,7 +364,10 @@ import {
 import {
   buildDatasetExportRequest,
   buildVisualModelActivationConfigPatch,
-  formatVisualModelRegistryEntries
+  formatModelMetricSummary,
+  formatVisualModelRegistryEntries,
+  getVisualModelStageText,
+  hasRollbackCandidate
 } from '@/utils/modelRegistry'
 
 const loading = ref(false)
@@ -374,6 +395,10 @@ const selectedAnnotationProjectId = ref('')
 const latestDatasetExportPath = ref('')
 const datasetExporting = ref(false)
 const visualModelEntries = computed(() => formatVisualModelRegistryEntries(visualModelRegistry.value))
+const activeVisualModelEntry = computed(() => visualModelEntries.value.find(item => item.isActive))
+const activeVisualModelStageText = computed(() => getVisualModelStageText(config.value.visual_model_stage || activeVisualModelEntry.value?.stage))
+const activeVisualModelMetricSummary = computed(() => formatModelMetricSummary(activeVisualModelEntry.value?.metrics || {}))
+const canRollbackVisualModel = computed(() => hasRollbackCandidate(visualModelRegistry.value))
 const availableAlarmContacts = computed(() => (config.value.alarm_contacts || []).filter(item => item?.id))
 
 const config = ref({
@@ -385,6 +410,7 @@ const config = ref({
   fire_smoke_model_path: '',
   visual_model_name: '',
   visual_model_path: '',
+  visual_model_stage: '',
   visual_model_labels: [],
   visual_model_metrics_path: '',
   use_gpu: false,
@@ -517,17 +543,31 @@ async function exportDiagnostics() {
   }
 }
 
-async function activateVisualModel(entry) {
+async function activateVisualModel(entry, stage) {
   try {
-    const response = await systemApi.activateVisualModel(entry.modelName)
+    const response = await systemApi.activateVisualModel(entry.modelName, stage)
     config.value = {
       ...config.value,
-      ...buildVisualModelActivationConfigPatch(entry, response.config || config.value)
+      ...buildVisualModelActivationConfigPatch({ ...entry, stage }, response.config || config.value)
     }
     visualModelRegistry.value = await systemApi.getVisualModels()
     ElMessage.success(`Visual model activated: ${entry.modelName}`)
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || '激活视觉模型失败')
+  }
+}
+
+async function rollbackVisualModel() {
+  try {
+    const response = await systemApi.rollbackVisualModel()
+    config.value = {
+      ...config.value,
+      ...(response.config || {})
+    }
+    visualModelRegistry.value = await systemApi.getVisualModels()
+    ElMessage.success(`已回滚到模型：${response.active_model}`)
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '模型回滚失败')
   }
 }
 
@@ -634,6 +674,25 @@ onMounted(() => {
   padding: 10px 12px;
   border-radius: 10px;
   background: #f8fafc;
+}
+
+.visual-model-tags,
+.visual-model-item__title,
+.visual-model-item__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.visual-model-item__body {
+  min-width: 0;
+  flex: 1;
+}
+
+.visual-model-item__actions {
+  justify-content: flex-end;
+  flex-shrink: 0;
 }
 
 .visual-model-item__name {
@@ -752,6 +811,15 @@ onMounted(() => {
   .dispatch-card__grid,
   .dispatch-card__grid--rule {
     grid-template-columns: 1fr;
+  }
+
+  .visual-model-item {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .visual-model-item__actions {
+    justify-content: flex-start;
   }
 }
 </style>

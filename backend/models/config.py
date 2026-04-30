@@ -177,6 +177,7 @@ class SystemConfig:
     fire_smoke_model_path: str = ""
     visual_model_name: str = ""
     visual_model_path: str = ""
+    visual_model_stage: str = ""
     visual_model_labels: List[str] = field(default_factory=list)
     visual_model_metrics_path: str = ""
     use_gpu: bool = True
@@ -245,6 +246,7 @@ class SystemConfig:
             "fire_smoke_model_path": _normalize_text(self.fire_smoke_model_path),
             "visual_model_name": self.visual_model_name,
             "visual_model_path": self.visual_model_path,
+            "visual_model_stage": self.visual_model_stage,
             "visual_model_labels": list(self.visual_model_labels),
             "visual_model_metrics_path": self.visual_model_metrics_path,
             "use_gpu": self.use_gpu,
@@ -316,6 +318,7 @@ class SystemConfig:
         normalized["alarm_dispatch_rules"] = normalize_alarm_dispatch_rules(normalized.get("alarm_dispatch_rules") or [])
         normalized["alarm_note_templates"] = [dict(item) for item in (normalized.get("alarm_note_templates") or DEFAULT_ALARM_NOTE_TEMPLATES)]
         normalized["visual_model_labels"] = list(normalized.get("visual_model_labels") or [])
+        normalized["visual_model_stage"] = _normalize_text(normalized.get("visual_model_stage"))
         normalized["fire_smoke_model_path"] = _normalize_text(normalized.get("fire_smoke_model_path"))
         normalized["water_acceptance_report_retention_count"] = _normalize_non_negative_int(
             normalized.get("water_acceptance_report_retention_count"),

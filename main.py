@@ -55,7 +55,11 @@ from backend.core.security import (
 from backend.services.sensor_service import SensorService
 from backend.services.voice_service import VoiceService
 from backend.models.config import SystemConfig, validate_alarm_delivery_config
-from backend.models.model_registry import load_visual_model_registry, set_active_visual_model
+from backend.models.model_registry import (
+    load_visual_model_registry,
+    rollback_visual_model,
+    set_active_visual_model,
+)
 from backend.models.camera import (
     CameraConfig,
     CameraIndicator,
@@ -712,30 +716,61 @@ async def get_visual_model_registry():
     return load_visual_model_registry(get_visual_model_registry_root())
 
 
-@app.post("/api/system/visual-models/activate")
-async def activate_visual_model(payload: dict):
-    global config
-    model_name = str(payload.get("model_name", "")).strip()
-    if not model_name:
-        raise HTTPException(status_code=400, detail="model_name is required")
-
-    registry = set_active_visual_model(get_visual_model_registry_root(), model_name)
-    selected = (registry.get("models") or {}).get(model_name)
-    if not selected:
-        raise HTTPException(status_code=404, detail="visual model is not registered")
+def _apply_visual_model_to_config(model_name: str, selected: dict, stage: str) -> dict:
     if not config:
         raise HTTPException(status_code=500, detail="配置未初始化")
-
     config.visual_model_name = model_name
     config.visual_model_path = selected.get("model_path", "")
+    config.visual_model_stage = stage
     config.visual_model_labels = list(selected.get("labels") or [])
     config.visual_model_metrics_path = selected.get("metrics_path", "")
     if config.visual_model_path:
         config.model_path = config.visual_model_path
     config.save(get_config_path())
+    return config.to_dict()
+
+
+@app.post("/api/system/visual-models/activate")
+async def activate_visual_model(payload: dict):
+    model_name = str(payload.get("model_name", "")).strip()
+    stage = str(payload.get("stage", "")).strip() or None
+    if not model_name:
+        raise HTTPException(status_code=400, detail="model_name is required")
+
+    try:
+        registry = set_active_visual_model(get_visual_model_registry_root(), model_name, stage=stage)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    selected = (registry.get("models") or {}).get(model_name)
+    if not selected:
+        raise HTTPException(status_code=404, detail="visual model is not registered")
+    active_stage = registry.get("active_stage") or selected.get("stage", "")
+    config_payload = _apply_visual_model_to_config(model_name, selected, active_stage)
     return {
         "active_model": model_name,
-        "config": config.to_dict(),
+        "active_stage": active_stage,
+        "active_entry": registry.get("active_entry"),
+        "config": config_payload,
+    }
+
+
+@app.post("/api/system/visual-models/rollback")
+async def rollback_active_visual_model():
+    try:
+        registry = rollback_visual_model(get_visual_model_registry_root())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    active_model = registry.get("active_model", "")
+    selected = registry.get("active_entry") or (registry.get("models") or {}).get(active_model)
+    if not selected:
+        raise HTTPException(status_code=404, detail="previous visual model is not registered")
+    active_stage = registry.get("active_stage") or selected.get("stage", "")
+    config_payload = _apply_visual_model_to_config(active_model, selected, active_stage)
+    return {
+        "active_model": active_model,
+        "active_stage": active_stage,
+        "active_entry": selected,
+        "config": config_payload,
     }
 
 

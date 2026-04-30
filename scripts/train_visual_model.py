@@ -21,6 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-root", default=str(PROJECT_ROOT / "assets" / "models" / "registry"), help="Output directory for trained models")
     parser.add_argument("--registry-root", default=str(PROJECT_ROOT / "assets" / "models" / "registry"), help="Registry directory")
     parser.add_argument("--base-model", default=str(PROJECT_ROOT / "assets" / "models" / "yolov8n.pt"), help="Base model path")
+    parser.add_argument("--stage", choices=["pilot", "production"], default="pilot", help="Registry stage for the trained model")
     parser.add_argument("--dry-run", action="store_true", help="Skip real training and write placeholder outputs")
     return parser
 
@@ -45,6 +46,8 @@ def main() -> int:
     model_output_dir = Path(args.output_root).resolve() / args.model_name
     model_output_dir.mkdir(parents=True, exist_ok=True)
     model_path = model_output_dir / f"{args.model_name}.pt"
+    labels_path = model_output_dir / "labels.json"
+    labels_path.write_text(json.dumps(labels, ensure_ascii=False, indent=2), encoding="utf-8")
 
     if args.dry_run:
         model_path.write_bytes(b"dry-run-visual-model")
@@ -63,10 +66,13 @@ def main() -> int:
         model_name=args.model_name,
         model_path=model_path,
         labels=labels,
+        labels_path=labels_path,
         metrics_path=None,
         source_dataset_path=dataset_path,
+        training_output_dir=model_output_dir,
+        stage=args.stage,
     )
-    set_active_visual_model(args.registry_root, args.model_name)
+    set_active_visual_model(args.registry_root, args.model_name, stage=args.stage)
 
     result = {
         "model_name": args.model_name,
@@ -74,6 +80,9 @@ def main() -> int:
         "registry_root": str(Path(args.registry_root).resolve()),
         "dataset": str(dataset_path),
         "labels": labels,
+        "labels_path": str(labels_path),
+        "training_output_dir": str(model_output_dir),
+        "stage": args.stage,
         "dry_run": bool(args.dry_run),
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))

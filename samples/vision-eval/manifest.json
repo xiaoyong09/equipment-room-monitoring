@@ -1,0 +1,48 @@
+{
+  "schema_version": "1.0",
+  "name": "generic-vision-smoke-eval",
+  "description": "Small smoke-level evaluation set for fire, smoke, water and intrusion classes.",
+  "labels": ["fire", "smoke", "water", "intrusion"],
+  "samples": [
+    {
+      "id": "fire_smoke_001",
+      "label": "fire",
+      "split": "smoke",
+      "image": "images/fire_smoke_001.png",
+      "annotations": [
+        {"label": "fire", "bbox": [20, 18, 45, 34]}
+      ],
+      "source": "synthetic_deidentified"
+    },
+    {
+      "id": "smoke_smoke_001",
+      "label": "smoke",
+      "split": "smoke",
+      "image": "images/smoke_smoke_001.png",
+      "annotations": [
+        {"label": "smoke", "bbox": [18, 16, 58, 35]}
+      ],
+      "source": "synthetic_deidentified"
+    },
+    {
+      "id": "water_smoke_001",
+      "label": "water",
+      "split": "smoke",
+      "image": "images/water_smoke_001.png",
+      "annotations": [
+        {"label": "water", "bbox": [10, 44, 70, 18]}
+      ],
+      "source": "synthetic_deidentified"
+    },
+    {
+      "id": "intrusion_smoke_001",
+      "label": "intrusion",
+      "split": "smoke",
+      "image": "images/intrusion_smoke_001.png",
+      "annotations": [
+        {"label": "intrusion", "bbox": [32, 10, 22, 50]}
+      ],
+      "source": "synthetic_deidentified"
+    }
+  ]
+}

@@ -35,6 +35,8 @@ def test_train_visual_model_script_validates_dataset_and_writes_registry_metadat
             str(output_root),
             "--registry-root",
             str(registry_root),
+            "--stage",
+            "pilot",
             "--dry-run",
         ],
         cwd=Path(__file__).resolve().parents[1],
@@ -51,7 +53,11 @@ def test_train_visual_model_script_validates_dataset_and_writes_registry_metadat
 
     registry = json.loads((registry_root / "index.json").read_text(encoding="utf-8"))
     assert registry["active_model"] == "fire-smoke-v1"
+    assert registry["active_stage"] == "pilot"
     assert registry["models"]["fire-smoke-v1"]["labels"] == ["fire", "smoke"]
+    assert registry["models"]["fire-smoke-v1"]["stage"] == "pilot"
+    assert Path(registry["models"]["fire-smoke-v1"]["training_output_dir"]).exists()
+    assert Path(registry["models"]["fire-smoke-v1"]["labels_path"]).exists()
 
 
 def test_evaluate_visual_model_script_writes_metrics_json(tmp_path):
@@ -74,6 +80,10 @@ def test_evaluate_visual_model_script_writes_metrics_json(tmp_path):
             str(output_root),
             "--registry-root",
             str(registry_root),
+            "--evaluation-set",
+            str(Path("samples") / "vision-eval" / "manifest.json"),
+            "--stage",
+            "production",
             "--dry-run",
         ],
         cwd=Path(__file__).resolve().parents[1],
@@ -89,3 +99,22 @@ def test_evaluate_visual_model_script_writes_metrics_json(tmp_path):
     metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
     assert metrics["model_name"] == "fire-smoke-v1"
     assert metrics["dry_run"] is True
+    assert metrics["evaluation_set"]["sample_count"] >= 4
+    assert {"fire", "smoke", "water", "intrusion"}.issubset(set(metrics["evaluation_set"]["label_counts"]))
+
+    registry = json.loads((registry_root / "index.json").read_text(encoding="utf-8"))
+    assert registry["models"]["fire-smoke-v1"]["stage"] == "production"
+    assert registry["models"]["fire-smoke-v1"]["metrics_path"] == str(metrics_path)
+    assert registry["models"]["fire-smoke-v1"]["evaluation_report_path"] == str(metrics_path)
+
+
+def test_generic_vision_eval_fixture_covers_required_classes():
+    manifest_path = Path(__file__).resolve().parents[1] / "samples" / "vision-eval" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    labels = {item["label"] for item in manifest["samples"]}
+
+    assert {"fire", "smoke", "water", "intrusion"}.issubset(labels)
+    for item in manifest["samples"]:
+        image_path = manifest_path.parent / item["image"]
+        assert image_path.exists(), f"missing sample image: {image_path}"
+        assert item.get("split") in {"smoke", "validation"}

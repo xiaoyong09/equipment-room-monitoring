@@ -19,8 +19,30 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model-name", required=True, help="Logical model name")
     parser.add_argument("--output-root", default=str(PROJECT_ROOT / "assets" / "models" / "metrics"), help="Directory for metrics outputs")
     parser.add_argument("--registry-root", default=str(PROJECT_ROOT / "assets" / "models" / "registry"), help="Registry directory")
+    parser.add_argument("--evaluation-set", default="", help="Optional visual evaluation manifest path")
+    parser.add_argument("--stage", choices=["pilot", "production"], default="pilot", help="Registry stage for the evaluated model")
     parser.add_argument("--dry-run", action="store_true", help="Skip real evaluation and emit placeholder metrics")
     return parser
+
+
+def _summarize_evaluation_set(manifest_path: Path | None) -> dict:
+    if not manifest_path:
+        return {"path": "", "sample_count": 0, "label_counts": {}}
+    resolved = manifest_path.resolve()
+    if not resolved.exists():
+        raise SystemExit(f"Evaluation set manifest does not exist: {resolved}")
+    manifest = json.loads(resolved.read_text(encoding="utf-8"))
+    label_counts: dict[str, int] = {}
+    for item in list(manifest.get("samples") or []):
+        label = str(item.get("label") or "").strip()
+        if not label:
+            continue
+        label_counts[label] = label_counts.get(label, 0) + 1
+    return {
+        "path": str(resolved),
+        "sample_count": sum(label_counts.values()),
+        "label_counts": label_counts,
+    }
 
 
 def main() -> int:
@@ -39,6 +61,7 @@ def main() -> int:
         "model_name": args.model_name,
         "model_path": str(model_path),
         "evaluated_at": datetime.now(UTC).isoformat(),
+        "evaluation_set": _summarize_evaluation_set(Path(args.evaluation_set) if args.evaluation_set else None),
         "dry_run": bool(args.dry_run),
     }
 
@@ -71,10 +94,12 @@ def main() -> int:
         model_path=model_path,
         labels=None,
         metrics_path=metrics_path,
+        evaluation_report_path=metrics_path,
         source_dataset_path="",
+        stage=args.stage,
     )
 
-    print(json.dumps({"model_name": args.model_name, "metrics_path": str(metrics_path), "dry_run": bool(args.dry_run)}, ensure_ascii=False, indent=2))
+    print(json.dumps({"model_name": args.model_name, "metrics_path": str(metrics_path), "stage": args.stage, "dry_run": bool(args.dry_run)}, ensure_ascii=False, indent=2))
     return 0
 
 
