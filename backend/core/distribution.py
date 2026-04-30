@@ -498,6 +498,7 @@ def _copy_release_scaffold_with_field_assets(project_root: Path, frontend_dist: 
         "apply_camera_scene_template.py",
         "browser_smoke_camera_scene_template.py",
         "run_pilot_scene_delivery.py",
+        "replay_roi_samples.py",
         "restore_camera_scene_template_backup.py",
         "drill_camera_scene_template_roundtrip.py",
     ):
@@ -515,6 +516,8 @@ def _copy_release_scaffold_with_field_assets(project_root: Path, frontend_dist: 
         "现场安装测试说明书.docx",
     ):
         copied[f"doc_{name}"] = _copy_path(project_root / "docs" / name, app_root / "docs" / name)
+
+    copied["samples_field_roi"] = _copy_path(project_root / "samples" / "field-roi", app_root / "samples" / "field-roi")
 
     return copied
 

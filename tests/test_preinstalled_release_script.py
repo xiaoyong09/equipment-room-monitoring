@@ -13,6 +13,7 @@ def test_build_preinstalled_release_script_creates_archive_with_skip_dependency_
     (project_root / "frontend" / "dist").mkdir(parents=True)
     (project_root / "scripts").mkdir(parents=True)
     (project_root / "docs").mkdir(parents=True)
+    (project_root / "samples" / "field-roi" / "images").mkdir(parents=True)
     (project_root / "assets" / "models").mkdir(parents=True)
     (project_root / "backend").mkdir(parents=True)
 
@@ -30,6 +31,9 @@ def test_build_preinstalled_release_script_creates_archive_with_skip_dependency_
     (project_root / "docs" / "pilot-a01-switches.json").write_text("[]", encoding="utf-8")
     (project_root / "docs" / "现场安装测试说明书.md").write_text("# manual", encoding="utf-8")
     (project_root / "docs" / "现场安装测试说明书.docx").write_bytes(b"docx")
+    (project_root / "samples" / "field-roi" / "manifest.json").write_text('{"schema_version": 1, "samples": []}', encoding="utf-8")
+    (project_root / "samples" / "field-roi" / "README.md").write_text("# samples", encoding="utf-8")
+    (project_root / "samples" / "field-roi" / "images" / "sample.png").write_bytes(b"png")
     (project_root / "docs" / "现场验收最短清单.md").write_text("# checklist", encoding="utf-8")
     (project_root / "scripts" / "preflight_check.py").write_text("print('ok')", encoding="utf-8")
     (project_root / "scripts" / "start_backend.ps1").write_text(
@@ -42,6 +46,7 @@ def test_build_preinstalled_release_script_creates_archive_with_skip_dependency_
         "apply_camera_scene_template.py",
         "browser_smoke_camera_scene_template.py",
         "run_pilot_scene_delivery.py",
+        "replay_roi_samples.py",
         "restore_camera_scene_template_backup.py",
         "drill_camera_scene_template_roundtrip.py",
     ):

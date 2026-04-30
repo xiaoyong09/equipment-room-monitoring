@@ -14,6 +14,8 @@
 - `run_pilot_scene_delivery.py` 将模板校验、dry-run、正式下发、浏览器冒烟和 ROI 预览状态检查串成总流程，并把结果统一归档。
 - 模板导入输出增加 `template_version`、`template_hash` 和模板校验摘要，现场可确认导入版本。
 - 浏览器冒烟脚本支持 `--output-report`，可生成 JSON 与 Markdown 复核报告。
+- 新增 `samples/field-roi/` 脱敏 ROI 样本规范和 `replay_roi_samples.py`，覆盖指示灯 on/off/blink、仪表低/中/高、开关 auto/manual、积水 dry/wet。
+- ROI 样本回放报告包含仪表绝对误差、满量程误差百分比和失败原因，适合现场 smoke 级复核。
 - 模板正式下发前会保留备份，支持使用备份快速恢复。
 
 ### 2. 结构化 ROI 识别能力
@@ -83,7 +85,8 @@ python .\scripts\apply_camera_scene_template.py --camera-id smoke --validate-onl
 python .\scripts\apply_camera_scene_template.py --camera-id smoke --meters-path .\docs\pilot-a01-meters-blue-pointer.example.json --validate-only
 python .\scripts\browser_smoke_camera_scene_template.py --help
 python .\scripts\run_pilot_scene_delivery.py --help
-pytest tests\test_apply_camera_scene_template.py tests\test_browser_smoke_script.py tests\test_pilot_scene_delivery_script.py tests\test_pilot_scene_templates.py tests\test_release_bundle.py tests\test_preinstalled_release_script.py -q
+python .\scripts\replay_roi_samples.py --manifest .\samples\field-roi\manifest.json --output-dir .\logs\roi-sample-replay
+pytest tests\test_apply_camera_scene_template.py tests\test_browser_smoke_script.py tests\test_pilot_scene_delivery_script.py tests\test_replay_roi_samples.py tests\test_pilot_scene_templates.py tests\test_release_bundle.py tests\test_preinstalled_release_script.py -q
 ```
 
 补充验证结果：

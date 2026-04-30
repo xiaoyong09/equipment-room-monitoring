@@ -55,6 +55,7 @@ def test_build_offline_release_bundle_creates_install_scaffold(tmp_path):
     (project_root / "frontend" / "dist").mkdir(parents=True)
     (project_root / "scripts").mkdir(parents=True)
     (project_root / "docs").mkdir(parents=True)
+    (project_root / "samples" / "field-roi" / "images").mkdir(parents=True)
     (project_root / "assets" / "models").mkdir(parents=True)
     (project_root / "backend").mkdir(parents=True)
 
@@ -72,6 +73,9 @@ def test_build_offline_release_bundle_creates_install_scaffold(tmp_path):
     (project_root / "docs" / "pilot-a01-switches.json").write_text("[]", encoding="utf-8")
     (project_root / "docs" / "现场安装测试说明书.md").write_text("# manual", encoding="utf-8")
     (project_root / "docs" / "现场安装测试说明书.docx").write_bytes(b"docx")
+    (project_root / "samples" / "field-roi" / "manifest.json").write_text('{"schema_version": 1, "samples": []}', encoding="utf-8")
+    (project_root / "samples" / "field-roi" / "README.md").write_text("# samples", encoding="utf-8")
+    (project_root / "samples" / "field-roi" / "images" / "sample.png").write_bytes(b"png")
     (project_root / "scripts" / "preflight_check.py").write_text("print('ok')", encoding="utf-8")
     (project_root / "scripts" / "start_backend.ps1").write_text(
         (repo_root / "scripts" / "start_backend.ps1").read_text(encoding="utf-8"),
@@ -83,6 +87,7 @@ def test_build_offline_release_bundle_creates_install_scaffold(tmp_path):
         "apply_camera_scene_template.py",
         "browser_smoke_camera_scene_template.py",
         "run_pilot_scene_delivery.py",
+        "replay_roi_samples.py",
         "restore_camera_scene_template_backup.py",
         "drill_camera_scene_template_roundtrip.py",
     ):
@@ -120,7 +125,9 @@ def test_build_offline_release_bundle_creates_install_scaffold(tmp_path):
     assert (bundle_root / "scripts" / "apply_camera_scene_template.py").exists()
     assert (bundle_root / "scripts" / "browser_smoke_camera_scene_template.py").exists()
     assert (bundle_root / "scripts" / "run_pilot_scene_delivery.py").exists()
+    assert (bundle_root / "scripts" / "replay_roi_samples.py").exists()
     assert (bundle_root / "scripts" / "restore_camera_scene_template_backup.py").exists()
+    assert (bundle_root / "samples" / "field-roi" / "manifest.json").exists()
     assert (bundle_root / "scripts" / "drill_camera_scene_template_roundtrip.py").exists()
     assert (bundle_root / "docs" / "pilot-camera-acceptance-runbook.md").exists()
     assert (bundle_root / "docs" / "pilot-a01-camera-config-patch.json").exists()
@@ -206,6 +213,7 @@ def test_build_preinstalled_release_bundle_creates_runtime_scaffold(tmp_path):
     (project_root / "frontend" / "dist").mkdir(parents=True)
     (project_root / "scripts").mkdir(parents=True)
     (project_root / "docs").mkdir(parents=True)
+    (project_root / "samples" / "field-roi" / "images").mkdir(parents=True)
     (project_root / "assets" / "models").mkdir(parents=True)
     (project_root / "backend").mkdir(parents=True)
 
@@ -223,6 +231,9 @@ def test_build_preinstalled_release_bundle_creates_runtime_scaffold(tmp_path):
     (project_root / "docs" / "pilot-a01-switches.json").write_text("[]", encoding="utf-8")
     (project_root / "docs" / "现场安装测试说明书.md").write_text("# manual", encoding="utf-8")
     (project_root / "docs" / "现场安装测试说明书.docx").write_bytes(b"docx")
+    (project_root / "samples" / "field-roi" / "manifest.json").write_text('{"schema_version": 1, "samples": []}', encoding="utf-8")
+    (project_root / "samples" / "field-roi" / "README.md").write_text("# samples", encoding="utf-8")
+    (project_root / "samples" / "field-roi" / "images" / "sample.png").write_bytes(b"png")
     (project_root / "scripts" / "preflight_check.py").write_text("print('ok')", encoding="utf-8")
     (project_root / "scripts" / "start_backend.ps1").write_text(
         (repo_root / "scripts" / "start_backend.ps1").read_text(encoding="utf-8"),
@@ -234,6 +245,7 @@ def test_build_preinstalled_release_bundle_creates_runtime_scaffold(tmp_path):
         "apply_camera_scene_template.py",
         "browser_smoke_camera_scene_template.py",
         "run_pilot_scene_delivery.py",
+        "replay_roi_samples.py",
         "restore_camera_scene_template_backup.py",
         "drill_camera_scene_template_roundtrip.py",
     ):
@@ -277,7 +289,9 @@ def test_build_preinstalled_release_bundle_creates_runtime_scaffold(tmp_path):
     assert (runtime_root / "scripts" / "apply_camera_scene_template.py").exists()
     assert (runtime_root / "scripts" / "browser_smoke_camera_scene_template.py").exists()
     assert (runtime_root / "scripts" / "run_pilot_scene_delivery.py").exists()
+    assert (runtime_root / "scripts" / "replay_roi_samples.py").exists()
     assert (runtime_root / "scripts" / "restore_camera_scene_template_backup.py").exists()
+    assert (runtime_root / "samples" / "field-roi" / "manifest.json").exists()
     assert (runtime_root / "scripts" / "drill_camera_scene_template_roundtrip.py").exists()
     assert (runtime_root / "docs" / "pilot-camera-acceptance-runbook.md").exists()
     assert (runtime_root / "docs" / "pilot-a01-camera-config-patch.json").exists()

@@ -152,6 +152,16 @@ python .\scripts\browser_smoke_camera_scene_template.py `
   --output-report .\logs\pilot-scene-delivery\browser-smoke-created
 ```
 
+现场样本复核可使用脱敏 ROI 样本集先做 smoke 级回放，不依赖 AI 大模型：
+
+```powershell
+python .\scripts\replay_roi_samples.py `
+  --manifest .\samples\field-roi\manifest.json `
+  --output-dir .\logs\roi-sample-replay
+```
+
+样本规范见 `.\samples\field-roi\README.md`。当前样本覆盖指示灯 `on/off/blink`、仪表 `low/normal/high`、开关 `auto/manual`、积水 `dry/wet`；报告会输出每个样本的识别结果，并单独给出仪表绝对误差、满量程误差百分比和失败原因。
+
 ### 3.1 失败时如何回滚
 
 1. 找到总脚本输出里的 `steps.apply.backup.path`，或到本次归档目录的 `backups` 子目录取最新 `*-before-scene-template-*.json`。

@@ -1,0 +1,233 @@
+{
+  "schema_version": 1,
+  "sample_set": "field-roi-smoke-v1",
+  "description": "Anonymized ROI crops for smoke-level replay of indicator, meter, switch, and water leak detectors.",
+  "samples": [
+    {
+      "id": "indicator-green-on",
+      "roi_type": "indicator",
+      "image": "images/indicator_on.png",
+      "roi": {
+        "id": "indicator-run",
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96,
+        "hsv_lower": [35, 60, 60],
+        "hsv_upper": [95, 255, 255],
+        "brightness_min": 40
+      },
+      "expected": {
+        "state": "on"
+      }
+    },
+    {
+      "id": "indicator-green-off",
+      "roi_type": "indicator",
+      "image": "images/indicator_off.png",
+      "roi": {
+        "id": "indicator-run",
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96,
+        "hsv_lower": [35, 60, 60],
+        "hsv_upper": [95, 255, 255],
+        "brightness_min": 40
+      },
+      "expected": {
+        "state": "off"
+      }
+    },
+    {
+      "id": "indicator-green-blink",
+      "roi_type": "indicator",
+      "frames": [
+        "images/indicator_blink_01_on.png",
+        "images/indicator_blink_02_off.png"
+      ],
+      "roi": {
+        "id": "indicator-run",
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96,
+        "hsv_lower": [35, 60, 60],
+        "hsv_upper": [95, 255, 255],
+        "brightness_min": 40
+      },
+      "expected": {
+        "state": "blink"
+      }
+    },
+    {
+      "id": "meter-analog-low",
+      "roi_type": "meter",
+      "image": "images/meter_low.png",
+      "roi": {
+        "id": "meter-line-current",
+        "x": 0,
+        "y": 0,
+        "width": 220,
+        "height": 220,
+        "meter_type": "analog",
+        "scale_min": 0,
+        "scale_max": 100,
+        "threshold_min": 20,
+        "threshold_max": 80,
+        "center_x": 110,
+        "center_y": 110,
+        "angle_min": 0,
+        "angle_max": 90,
+        "needle_hsv_lower": [],
+        "needle_hsv_upper": []
+      },
+      "expected": {
+        "state": "low",
+        "value": 15,
+        "tolerance": 2,
+        "scale_span": 100
+      }
+    },
+    {
+      "id": "meter-analog-mid",
+      "roi_type": "meter",
+      "image": "images/meter_mid.png",
+      "roi": {
+        "id": "meter-line-current",
+        "x": 0,
+        "y": 0,
+        "width": 220,
+        "height": 220,
+        "meter_type": "analog",
+        "scale_min": 0,
+        "scale_max": 100,
+        "threshold_min": 20,
+        "threshold_max": 80,
+        "center_x": 110,
+        "center_y": 110,
+        "angle_min": 0,
+        "angle_max": 90,
+        "needle_hsv_lower": [],
+        "needle_hsv_upper": []
+      },
+      "expected": {
+        "state": "normal",
+        "value": 50,
+        "tolerance": 2,
+        "scale_span": 100
+      }
+    },
+    {
+      "id": "meter-analog-high",
+      "roi_type": "meter",
+      "image": "images/meter_high.png",
+      "roi": {
+        "id": "meter-line-current",
+        "x": 0,
+        "y": 0,
+        "width": 220,
+        "height": 220,
+        "meter_type": "analog",
+        "scale_min": 0,
+        "scale_max": 100,
+        "threshold_min": 20,
+        "threshold_max": 80,
+        "center_x": 110,
+        "center_y": 110,
+        "angle_min": 0,
+        "angle_max": 90,
+        "needle_hsv_lower": [],
+        "needle_hsv_upper": []
+      },
+      "expected": {
+        "state": "high",
+        "value": 90,
+        "tolerance": 2,
+        "scale_span": 100
+      }
+    },
+    {
+      "id": "switch-selector-auto",
+      "roi_type": "switch",
+      "image": "images/switch_auto.png",
+      "roi": {
+        "id": "switch-mode",
+        "x": 0,
+        "y": 0,
+        "width": 120,
+        "height": 120,
+        "detect_mode": "angle",
+        "center_x": 60,
+        "center_y": 60,
+        "states": [
+          {"code": "auto", "label": "自动", "angle": 90},
+          {"code": "manual", "label": "手动", "angle": 270}
+        ],
+        "normal_state": "auto"
+      },
+      "expected": {
+        "state": "auto"
+      }
+    },
+    {
+      "id": "switch-selector-manual",
+      "roi_type": "switch",
+      "image": "images/switch_manual.png",
+      "roi": {
+        "id": "switch-mode",
+        "x": 0,
+        "y": 0,
+        "width": 120,
+        "height": 120,
+        "detect_mode": "angle",
+        "center_x": 60,
+        "center_y": 60,
+        "states": [
+          {"code": "auto", "label": "自动", "angle": 90},
+          {"code": "manual", "label": "手动", "angle": 270}
+        ],
+        "normal_state": "auto"
+      },
+      "expected": {
+        "state": "manual"
+      }
+    },
+    {
+      "id": "water-floor-dry",
+      "roi_type": "water_leak",
+      "image": "images/water_dry.png",
+      "baseline_image": "images/water_baseline.png",
+      "roi": {
+        "id": "water-floor",
+        "x": 0,
+        "y": 0,
+        "width": 128,
+        "height": 96,
+        "diff_threshold": 20,
+        "change_ratio_threshold": 0.12
+      },
+      "expected": {
+        "state": "dry"
+      }
+    },
+    {
+      "id": "water-floor-wet",
+      "roi_type": "water_leak",
+      "image": "images/water_wet.png",
+      "baseline_image": "images/water_baseline.png",
+      "roi": {
+        "id": "water-floor",
+        "x": 0,
+        "y": 0,
+        "width": 128,
+        "height": 96,
+        "diff_threshold": 20,
+        "change_ratio_threshold": 0.12
+      },
+      "expected": {
+        "state": "wet"
+      }
+    }
+  ]
+}
