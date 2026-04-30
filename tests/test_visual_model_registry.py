@@ -154,3 +154,57 @@ def test_visual_model_registry_api_can_activate_pilot_and_rollback(tmp_path, mon
         assert rolled_back.json()["active_model"] == "fire-smoke-prod"
         assert rolled_back.json()["config"]["visual_model_stage"] == "production"
     main.config = None
+
+
+def test_register_visual_model_package_script_registers_complete_package(tmp_path):
+    import subprocess
+    import sys
+
+    package_root = tmp_path / "package" / "fire-smoke-water-v3"
+    registry_root = tmp_path / "registry"
+    model_path = package_root / "weights" / "best.pt"
+    labels_path = package_root / "labels.json"
+    metrics_path = package_root / "evaluation" / "metrics.json"
+    report_path = package_root / "evaluation" / "report.md"
+    model_path.parent.mkdir(parents=True)
+    metrics_path.parent.mkdir(parents=True)
+    model_path.write_bytes(b"model")
+    labels_path.write_text(json.dumps(["fire", "smoke", "water", "intrusion"], ensure_ascii=False), encoding="utf-8")
+    metrics_path.write_text(json.dumps({"mAP50": 0.77, "precision": 0.8}, ensure_ascii=False), encoding="utf-8")
+    report_path.write_text("# Evaluation Report\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/register_visual_model_package.py",
+            "--package-root",
+            str(package_root),
+            "--model-name",
+            "fire-smoke-water-v3",
+            "--stage",
+            "production",
+            "--registry-root",
+            str(registry_root),
+            "--activate",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+    assert result.returncode == 0
+    body = json.loads(result.stdout)
+    assert body["model_name"] == "fire-smoke-water-v3"
+    assert body["stage"] == "production"
+    assert body["activated"] is True
+
+    registry = json.loads((registry_root / "index.json").read_text(encoding="utf-8"))
+    entry = registry["models"]["fire-smoke-water-v3"]
+    assert registry["active_model"] == "fire-smoke-water-v3"
+    assert entry["model_path"] == str(model_path.resolve())
+    assert entry["labels_path"] == str(labels_path.resolve())
+    assert entry["metrics_path"] == str(metrics_path.resolve())
+    assert entry["evaluation_report_path"] == str(report_path.resolve())
+    assert entry["training_output_dir"] == str(package_root.resolve())
+    assert entry["labels"] == ["fire", "smoke", "water_leak", "intrusion"]

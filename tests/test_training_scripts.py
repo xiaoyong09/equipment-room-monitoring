@@ -112,9 +112,66 @@ def test_generic_vision_eval_fixture_covers_required_classes():
     manifest_path = Path(__file__).resolve().parents[1] / "samples" / "vision-eval" / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     labels = {item["label"] for item in manifest["samples"]}
+    sources = {item.get("source") for item in manifest["samples"]}
 
     assert {"fire", "smoke", "water", "intrusion"}.issubset(labels)
+    assert "field_deidentified" in sources
     for item in manifest["samples"]:
         image_path = manifest_path.parent / item["image"]
         assert image_path.exists(), f"missing sample image: {image_path}"
         assert item.get("split") in {"smoke", "validation"}
+
+
+def test_append_vision_eval_sample_imports_deidentified_field_image(tmp_path):
+    manifest_path = tmp_path / "manifest.json"
+    image_root = tmp_path / "images"
+    source_image = tmp_path / "source.png"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "name": "tmp-eval",
+                "labels": ["fire", "smoke", "water", "intrusion"],
+                "samples": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    source_image.write_bytes(
+        bytes.fromhex(
+            "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c4944415408d763f8ffff3f0005fe02fea73581e40000000049454e44ae426082"
+        )
+    )
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/append_vision_eval_sample.py",
+            "--manifest",
+            str(manifest_path),
+            "--image-root",
+            str(image_root),
+            "--source-image",
+            str(source_image),
+            "--sample-id",
+            "field_water_999",
+            "--label",
+            "water",
+            "--split",
+            "validation",
+            "--bbox",
+            "0,0,1,1",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+    assert result.returncode == 0
+    body = json.loads(result.stdout)
+    imported_image = manifest_path.parent / body["image"]
+    assert imported_image.exists()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["samples"][0]["id"] == "field_water_999"
+    assert manifest["samples"][0]["source"] == "field_deidentified"

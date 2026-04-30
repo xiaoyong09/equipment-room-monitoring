@@ -2,7 +2,12 @@
   "schema_version": "1.0",
   "name": "generic-vision-smoke-eval",
   "description": "Small smoke-level evaluation set for fire, smoke, water and intrusion classes.",
-  "labels": ["fire", "smoke", "water", "intrusion"],
+  "labels": [
+    "fire",
+    "smoke",
+    "water",
+    "intrusion"
+  ],
   "samples": [
     {
       "id": "fire_smoke_001",
@@ -10,7 +15,15 @@
       "split": "smoke",
       "image": "images/fire_smoke_001.png",
       "annotations": [
-        {"label": "fire", "bbox": [20, 18, 45, 34]}
+        {
+          "label": "fire",
+          "bbox": [
+            20,
+            18,
+            45,
+            34
+          ]
+        }
       ],
       "source": "synthetic_deidentified"
     },
@@ -20,7 +33,15 @@
       "split": "smoke",
       "image": "images/smoke_smoke_001.png",
       "annotations": [
-        {"label": "smoke", "bbox": [18, 16, 58, 35]}
+        {
+          "label": "smoke",
+          "bbox": [
+            18,
+            16,
+            58,
+            35
+          ]
+        }
       ],
       "source": "synthetic_deidentified"
     },
@@ -30,7 +51,15 @@
       "split": "smoke",
       "image": "images/water_smoke_001.png",
       "annotations": [
-        {"label": "water", "bbox": [10, 44, 70, 18]}
+        {
+          "label": "water",
+          "bbox": [
+            10,
+            44,
+            70,
+            18
+          ]
+        }
       ],
       "source": "synthetic_deidentified"
     },
@@ -40,9 +69,37 @@
       "split": "smoke",
       "image": "images/intrusion_smoke_001.png",
       "annotations": [
-        {"label": "intrusion", "bbox": [32, 10, 22, 50]}
+        {
+          "label": "intrusion",
+          "bbox": [
+            32,
+            10,
+            22,
+            50
+          ]
+        }
       ],
       "source": "synthetic_deidentified"
+    },
+    {
+      "id": "field_water_wet_001",
+      "label": "water",
+      "split": "validation",
+      "image": "images/field/field_water_wet_001.png",
+      "annotations": [
+        {
+          "label": "water",
+          "bbox": [
+            8,
+            24,
+            80,
+            28
+          ]
+        }
+      ],
+      "source": "field_deidentified",
+      "source_sha256": "f0b9d0d5d0c5bd4666dc2af70cb8f7abdea54e2b7884102da6d266978d3a30ae",
+      "imported_at": "2026-04-30T12:47:28.475672+00:00"
     }
   ]
 }
