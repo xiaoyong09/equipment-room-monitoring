@@ -41,6 +41,49 @@ def test_roi_preview_updates_runtime_without_persisting_camera():
         assert fake_processor.updated[-1]["meters"][0]["id"] == "m1"
 
 
+def test_roi_preview_updates_runtime_with_water_leak_rois_without_persisting_camera():
+    with tempfile.TemporaryDirectory() as temp_dir:
+        db = DatabaseService(f"{temp_dir}/monitor.db")
+        alarm_service = AlarmService(db)
+        camera_service = CameraService(db, alarm_service, system_config=SystemConfig())
+
+        camera = camera_service.create_camera(name="cam", ip="1.1.1.1", rtsp_url="rtsp://1.1.1.1/live")
+        fake_processor = type(
+            "FakeProcessor",
+            (),
+            {
+                "updated": [],
+                "update_config": lambda self, **kwargs: self.updated.append(kwargs),
+            },
+        )()
+        camera_service._processors[camera.id] = fake_processor
+
+        result = camera_service.start_roi_preview(
+            camera.id,
+            indicators=[],
+            meters=[],
+            switches=[],
+            water_leak_rois=[
+                {
+                    "id": "water-1",
+                    "name": "Floor ROI",
+                    "x": 11,
+                    "y": 12,
+                    "width": 13,
+                    "height": 14,
+                    "diff_threshold": 20,
+                    "change_ratio_threshold": 0.3,
+                }
+            ],
+            duration_seconds=90,
+        )
+        stored = camera_service.get_camera(camera.id)
+
+        assert result["preview_active"] is True
+        assert all(item.type != "water_leak" for item in stored.rois)
+        assert fake_processor.updated[-1]["water_leak_rois"][0]["change_ratio_threshold"] == 0.3
+
+
 def test_roi_copy_persists_source_to_targets():
     with tempfile.TemporaryDirectory() as temp_dir:
         db = DatabaseService(f"{temp_dir}/monitor.db")

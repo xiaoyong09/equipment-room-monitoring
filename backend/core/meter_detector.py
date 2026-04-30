@@ -8,6 +8,23 @@ import cv2
 import numpy as np
 
 
+def _build_needle_mask(hsv_frame: np.ndarray, config: dict) -> np.ndarray:
+    lower = config.get("needle_hsv_lower")
+    upper = config.get("needle_hsv_upper")
+    if isinstance(lower, (list, tuple)) and isinstance(upper, (list, tuple)) and len(lower) == 3 and len(upper) == 3:
+        return cv2.inRange(
+            hsv_frame,
+            np.array(lower, dtype=np.uint8),
+            np.array(upper, dtype=np.uint8),
+        )
+
+    lower_red_1 = np.array([0, 80, 80], dtype=np.uint8)
+    upper_red_1 = np.array([10, 255, 255], dtype=np.uint8)
+    lower_red_2 = np.array([170, 80, 80], dtype=np.uint8)
+    upper_red_2 = np.array([179, 255, 255], dtype=np.uint8)
+    return cv2.inRange(hsv_frame, lower_red_1, upper_red_1) | cv2.inRange(hsv_frame, lower_red_2, upper_red_2)
+
+
 def map_angle_to_value(
     angle: float,
     min_angle: float,
@@ -22,7 +39,7 @@ def map_angle_to_value(
     return min_value + ratio * (max_value - min_value)
 
 
-def detect_meter_value_stub(
+def detect_meter_value(
     frame: np.ndarray,
     meter_type: str,
     config: dict,
@@ -34,11 +51,7 @@ def detect_meter_value_stub(
         return None
 
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    lower_red_1 = np.array([0, 80, 80], dtype=np.uint8)
-    upper_red_1 = np.array([10, 255, 255], dtype=np.uint8)
-    lower_red_2 = np.array([170, 80, 80], dtype=np.uint8)
-    upper_red_2 = np.array([179, 255, 255], dtype=np.uint8)
-    mask = cv2.inRange(hsv, lower_red_1, upper_red_1) | cv2.inRange(hsv, lower_red_2, upper_red_2)
+    mask = _build_needle_mask(hsv, config)
 
     points = np.column_stack(np.where(mask > 0))
     if len(points) == 0:
@@ -69,3 +82,6 @@ def detect_meter_value_stub(
     scale_min = float(config.get("scale_min", 0.0))
     scale_max = float(config.get("scale_max", 100.0))
     return float(map_angle_to_value(angle, angle_min, angle_max, scale_min, scale_max))
+
+
+detect_meter_value_stub = detect_meter_value

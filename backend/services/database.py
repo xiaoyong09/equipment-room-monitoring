@@ -6,6 +6,7 @@
 import sqlite3
 import json
 import os
+from dataclasses import fields
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 from contextlib import contextmanager
@@ -72,6 +73,7 @@ class DatabaseService:
                     rois TEXT DEFAULT '[]',
                     indicators TEXT DEFAULT '[]',
                     meters TEXT DEFAULT '[]',
+                    switches TEXT DEFAULT '[]',
                     created_at TEXT,
                     updated_at TEXT
                 )
@@ -286,6 +288,7 @@ class DatabaseService:
         required_columns = {
             "indicators": "TEXT DEFAULT '[]'",
             "meters": "TEXT DEFAULT '[]'",
+            "switches": "TEXT DEFAULT '[]'",
         }
 
         for column_name, column_definition in required_columns.items():
@@ -526,9 +529,9 @@ class DatabaseService:
             cursor.execute("""
                 INSERT OR REPLACE INTO cameras 
                 (id, name, ip, port, camera_type, username, password, rtsp_url, rtsp_main, rtsp_sub,
-                 location, room, floor, status, is_enabled, manufacturer, model, config, rois, indicators, meters,
+                 location, room, floor, status, is_enabled, manufacturer, model, config, rois, indicators, meters, switches,
                  created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 camera.id, camera.name, camera.ip, camera.port, camera.camera_type.value,
                 camera.username, camera.password, camera.rtsp_url, camera.rtsp_main, camera.rtsp_sub,
@@ -538,6 +541,7 @@ class DatabaseService:
                 json.dumps([self._serialize_runtime_item(r) for r in camera.rois], default=str),
                 json.dumps([self._serialize_runtime_item(i) for i in camera.indicators], default=str),
                 json.dumps([self._serialize_runtime_item(m) for m in camera.meters], default=str),
+                json.dumps([self._serialize_runtime_item(s) for s in camera.switches], default=str),
                 camera.created_at.isoformat(), datetime.now().isoformat()
             ))
             return True
@@ -593,12 +597,18 @@ class DatabaseService:
         rois_data = json.loads(data.get('rois', '[]'))
         indicators_data = json.loads(data.get('indicators', '[]'))
         meters_data = json.loads(data.get('meters', '[]'))
+        switches_data = json.loads(data.get('switches', '[]'))
         
-        from ..models.camera import CameraConfig, CameraROI, CameraIndicator, CameraMeter
-        config = CameraConfig(**config_data) if config_data else CameraConfig()
+        from ..models.camera import CameraConfig, CameraROI, CameraIndicator, CameraMeter, CameraSwitch
+        if config_data:
+            config_fields = {field.name for field in fields(CameraConfig)}
+            config = CameraConfig(**{key: value for key, value in config_data.items() if key in config_fields})
+        else:
+            config = CameraConfig()
         rois = [CameraROI(**r) for r in rois_data]
         indicators = [CameraIndicator(**i) for i in indicators_data]
         meters = [CameraMeter(**m) for m in meters_data]
+        switches = [CameraSwitch(**s) for s in switches_data]
         
         return Camera(
             id=data['id'],
@@ -621,7 +631,10 @@ class DatabaseService:
             config=config,
             rois=rois,
             indicators=indicators,
-            meters=meters
+            meters=meters,
+            switches=switches,
+            created_at=datetime.fromisoformat(data['created_at']) if data.get('created_at') else datetime.now(),
+            updated_at=datetime.fromisoformat(data['updated_at']) if data.get('updated_at') else datetime.now(),
         )
     
     # ==================== 传感器操作 ====================

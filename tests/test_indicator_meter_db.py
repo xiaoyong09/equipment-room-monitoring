@@ -14,14 +14,46 @@ def test_database_persists_indicator_meter(tmp_path):
     db_path = tmp_path / "test.db"
     db = DatabaseService(str(db_path))
     cam = Camera(id="1", name="t", ip="1.1.1.1")
-    cam.indicators = [CameraIndicator(id="i1", name="L1", x=1, y=2, width=3, height=4)]
-    cam.meters = [CameraMeter(id="m1", name="M1", x=5, y=6, width=7, height=8, meter_type="analog")]
+    cam.indicators = [
+        CameraIndicator(
+            id="i1",
+            name="L1",
+            x=1,
+            y=2,
+            width=3,
+            height=4,
+            on_meaning="运行",
+            normal_state="on",
+        )
+    ]
+    cam.meters = [
+        CameraMeter(
+            id="m1",
+            name="M1",
+            x=5,
+            y=6,
+            width=7,
+            height=8,
+            meter_type="analog",
+            unit="A",
+            center_x=10.5,
+            center_y=11.5,
+            warning_max=90.0,
+            needle_hsv_lower=[100, 80, 80],
+            needle_hsv_upper=[130, 255, 255],
+        )
+    ]
     db.save_camera(cam)
 
     loaded = db.get_camera("1")
     assert loaded is not None
     assert loaded.indicators[0].name == "L1"
+    assert loaded.indicators[0].on_meaning == "运行"
     assert loaded.meters[0].meter_type == "analog"
+    assert loaded.meters[0].unit == "A"
+    assert loaded.meters[0].warning_max == 90.0
+    assert loaded.meters[0].needle_hsv_lower == [100, 80, 80]
+    assert loaded.meters[0].needle_hsv_upper == [130, 255, 255]
 
 
 def test_database_migrates_legacy_camera_table_for_indicator_meter_fields(tmp_path):

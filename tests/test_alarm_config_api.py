@@ -196,3 +196,35 @@ def test_update_config_rejects_invalid_due_minutes(client):
 
     assert response.status_code == 400
     assert "due" in response.json()["detail"].lower()
+
+
+def test_update_config_persists_fire_smoke_model_path(client):
+    response = client.put(
+        "/api/config",
+        json={
+            "fire_smoke_model_path": " ./assets/models/fire-smoke-site.pt ",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["fire_smoke_model_path"] == "./assets/models/fire-smoke-site.pt"
+
+    persisted = SystemConfig.from_json(Path(main.get_config_path()).read_text(encoding="utf-8"))
+    assert persisted.fire_smoke_model_path == "./assets/models/fire-smoke-site.pt"
+
+
+def test_update_config_persists_water_acceptance_report_retention_count(client):
+    response = client.put(
+        "/api/config",
+        json={
+            "water_acceptance_report_retention_count": "35",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["water_acceptance_report_retention_count"] == 35
+
+    persisted = SystemConfig.from_json(Path(main.get_config_path()).read_text(encoding="utf-8"))
+    assert persisted.water_acceptance_report_retention_count == 35

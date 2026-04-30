@@ -4,25 +4,25 @@
       <div class="header-main">
         <el-button @click="$router.back()">
           <el-icon><Back /></el-icon>
-          返回
+          Back
         </el-button>
-        <h2 class="page-title">{{ camera?.name || '摄像头详情' }}</h2>
+        <h2 class="page-title">{{ camera?.name || 'Camera Detail' }}</h2>
         <el-tag v-if="camera" :type="getStatusTag(camera.status)">{{ getStatusText(camera.status) }}</el-tag>
       </div>
       <div v-if="camera" class="header-actions">
-        <el-button @click="refreshDetail">刷新</el-button>
-        <el-button v-if="camera.status !== 'analyzing'" type="success" @click="startAnalysis">启动分析</el-button>
-        <el-button v-else type="warning" @click="stopAnalysis">停止分析</el-button>
+        <el-button @click="refreshDetail">Refresh</el-button>
+        <el-button v-if="camera.status !== 'analyzing'" type="success" @click="startAnalysis">Start Analysis</el-button>
+        <el-button v-else type="warning" @click="stopAnalysis">Stop Analysis</el-button>
         <el-button @click="captureAnnotationSample">Capture Sample</el-button>
         <el-button @click="openAnnotationWorkspace">Annotation Queue</el-button>
-        <el-button @click="openCopyDialog">批量复制 ROI</el-button>
+        <el-button @click="openCopyDialog">Copy ROI</el-button>
       </div>
     </div>
 
     <el-row v-if="camera" :gutter="20">
       <el-col :span="14">
         <div class="chart-container">
-          <div class="chart-title">最新快照</div>
+          <div class="chart-title">Latest Snapshot</div>
           <div class="snapshot-box">
             <div v-if="snapshotSrc" class="snapshot-stage">
               <img
@@ -61,7 +61,7 @@
         </div>
 
         <div class="chart-container" style="margin-top: 20px;">
-          <div class="chart-title">ROI 实时结果</div>
+          <div class="chart-title">ROI Runtime</div>
           <div v-if="hasRoiResults" class="runtime-sections">
             <section v-for="section in roiResultSections" :key="section.key" class="runtime-section">
               <div class="runtime-section__title">{{ section.label }}</div>
@@ -84,140 +84,276 @@
                     </el-tag>
                   </div>
                   <div class="runtime-grid">
-                    <div>当前值：{{ formatRoiValue(item.value) }}</div>
-                    <div>阈值：{{ formatThresholdRange(item) }}</div>
-                    <div>状态：{{ formatState(item) }}</div>
-                    <div>确认：{{ formatConfirmation(item) }}</div>
-                    <div>质量：{{ getQualityText(item) }}</div>
-                    <div>等级：{{ getSeverityText(item.severity) }}</div>
+                    <div>Value: {{ formatRoiValue(item.value) }}</div>
+                    <div>Threshold: {{ formatThresholdRange(item) }}</div>
+                    <div>State: {{ formatState(item) }}</div>
+                    <div>Confirmation: {{ formatConfirmation(item) }}</div>
+                    <div>Quality: {{ getQualityText(item) }}</div>
+                    <div>Severity: {{ getSeverityText(item.severity) }}</div>
                   </div>
-                  <div v-if="item.diagnostic_message" class="runtime-diagnostic">
-                    {{ item.diagnostic_message }}
+                  <div v-if="getRoiRuntimeHint(item)" class="runtime-diagnostic">
+                    {{ getRoiRuntimeHint(item) }}
                   </div>
                 </div>
               </div>
-              <el-empty v-else :description="`暂无${section.label}结果`" />
+              <el-empty v-else :description="`No ${section.label} data`" />
             </section>
           </div>
-          <el-empty v-else description="暂无 ROI 实时结果" />
+          <el-empty v-else description="No ROI runtime data" />
         </div>
       </el-col>
 
       <el-col :span="10">
         <div class="chart-container">
-          <div class="chart-title">基础信息</div>
+          <div class="chart-title">Camera Info</div>
           <el-descriptions :column="1" border>
-            <el-descriptions-item label="名称">{{ camera.name }}</el-descriptions-item>
-            <el-descriptions-item label="IP 地址">{{ camera.ip || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="类型">{{ getCameraTypeText(camera.camera_type) }}</el-descriptions-item>
-            <el-descriptions-item label="机房">{{ camera.room || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="位置">{{ camera.location || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="Name">{{ camera.name }}</el-descriptions-item>
+            <el-descriptions-item label="IP">{{ camera.ip || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="Type">{{ getCameraTypeText(camera.camera_type) }}</el-descriptions-item>
+            <el-descriptions-item label="Room">{{ camera.room || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="Room Type">{{ getRoomTypeLabel(camera.config?.room_type) }}</el-descriptions-item>
+            <el-descriptions-item label="Risk Profile">{{ getRiskProfileLabel(camera.config?.risk_profile) }}</el-descriptions-item>
+            <el-descriptions-item label="Location">{{ camera.location || '-' }}</el-descriptions-item>
             <el-descriptions-item label="RTSP">{{ camera.rtsp_sub || camera.rtsp_url || '-' }}</el-descriptions-item>
           </el-descriptions>
         </div>
 
         <div class="chart-container" style="margin-top: 20px;">
-          <div class="chart-title">分析统计</div>
+          <div class="chart-title">Scene Template</div>
+          <el-form :model="sceneForm" label-width="110px" class="scene-form">
+            <el-form-item label="Scene Name">
+              <el-input v-model="sceneForm.scene_name" placeholder="Example: A01 Power Cabinet" />
+            </el-form-item>
+            <el-form-item label="Cabinet Name">
+              <el-input v-model="sceneForm.cabinet_name" placeholder="Example: Cabinet 1" />
+            </el-form-item>
+            <el-form-item label="Primary Task">
+              <el-select v-model="sceneForm.primary_task" clearable placeholder="Select a task">
+                <el-option label="Cabinet Status" value="cabinet-status" />
+                <el-option label="Fire / Water" value="fire-water" />
+                <el-option label="Meter Reading" value="meter-reading" />
+                <el-option label="Custom" value="custom" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="Notes">
+              <el-input
+                v-model="sceneForm.scene_notes"
+                type="textarea"
+                :rows="3"
+                placeholder="Describe what this camera should watch and which ROI outputs matter most."
+              />
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" @click="saveSceneTemplate">Save Template</el-button>
+            </el-form-item>
+          </el-form>
+        </div>
+
+        <div class="chart-container" style="margin-top: 20px;">
+          <div class="chart-title">Analysis Stats</div>
           <el-descriptions :column="1" border>
-            <el-descriptions-item label="已读帧数">{{ stats?.frames_read ?? '-' }}</el-descriptions-item>
-            <el-descriptions-item label="已分析帧数">{{ stats?.frames_analyzed ?? '-' }}</el-descriptions-item>
-            <el-descriptions-item label="触发报警">{{ stats?.alerts_triggered ?? '-' }}</el-descriptions-item>
-            <el-descriptions-item label="运行时长">{{ formatUptime(stats?.uptime) }}</el-descriptions-item>
-            <el-descriptions-item label="模型状态">{{ stats?.model_loaded ? '已加载' : '未加载' }}</el-descriptions-item>
-            <el-descriptions-item label="关键模式">{{ stats?.critical_mode ? '开启' : '关闭' }}</el-descriptions-item>
-            <el-descriptions-item label="分析间隔">{{ formatInterval(stats?.effective_analyze_interval) }}</el-descriptions-item>
+            <el-descriptions-item label="Frames Read">{{ stats?.frames_read ?? '-' }}</el-descriptions-item>
+            <el-descriptions-item label="Frames Analyzed">{{ stats?.frames_analyzed ?? '-' }}</el-descriptions-item>
+            <el-descriptions-item label="Alerts Triggered">{{ stats?.alerts_triggered ?? '-' }}</el-descriptions-item>
+            <el-descriptions-item label="Uptime">{{ formatUptime(stats?.uptime) }}</el-descriptions-item>
+            <el-descriptions-item label="Model">{{ stats?.model_loaded ? 'Loaded' : 'Not Loaded' }}</el-descriptions-item>
+            <el-descriptions-item label="Critical Mode">{{ stats?.critical_mode ? 'On' : 'Off' }}</el-descriptions-item>
+            <el-descriptions-item label="Analyze Interval">{{ formatInterval(stats?.effective_analyze_interval) }}</el-descriptions-item>
           </el-descriptions>
         </div>
 
         <div class="chart-container" style="margin-top: 20px;">
-          <div class="chart-title">ROI 草稿试跑</div>
+          <div class="chart-title">ROI Preview</div>
           <el-form label-width="120px">
-            <el-form-item label="试跑时长(秒)">
+            <el-form-item label="Duration (sec)">
               <el-input-number v-model="previewDuration" :min="15" :max="300" :step="15" />
             </el-form-item>
-            <el-form-item label="当前状态">
+            <el-form-item label="Status">
               <div class="preview-status">
                 <el-tag :type="previewState?.preview_active ? 'warning' : 'info'">
-                  {{ previewState?.preview_active ? '试跑中' : '未试跑' }}
+                  {{ previewState?.preview_active ? 'Running' : 'Idle' }}
                 </el-tag>
-                <span v-if="previewState?.expires_at" class="preview-status__meta">结束时间 {{ formatTime(previewState.expires_at) }}</span>
+                <span v-if="previewState?.expires_at" class="preview-status__meta">
+                  Ends at {{ formatTime(previewState.expires_at) }}
+                </span>
               </div>
             </el-form-item>
             <el-form-item>
-              <el-button type="warning" @click="startPreview">试跑草稿</el-button>
-              <el-button :disabled="!previewState?.preview_active" @click="clearPreview">结束试跑</el-button>
+              <el-button type="warning" @click="startPreview">Start Preview</el-button>
+              <el-button :disabled="!previewState?.preview_active" @click="clearPreview">Stop Preview</el-button>
             </el-form-item>
           </el-form>
 
           <div class="debug-summary">
             <div class="debug-summary__item">
-              <div class="debug-summary__label">异常 ROI</div>
+              <div class="debug-summary__label">Abnormal ROI</div>
               <div class="debug-summary__value">{{ roiDebugSummary.abnormalCount }}</div>
             </div>
             <div class="debug-summary__item">
-              <div class="debug-summary__label">预警 / 严重</div>
+              <div class="debug-summary__label">Warning / Critical</div>
               <div class="debug-summary__value">{{ roiDebugSummary.warningCount }} / {{ roiDebugSummary.criticalCount }}</div>
             </div>
             <div class="debug-summary__item">
-              <div class="debug-summary__label">质量异常</div>
+              <div class="debug-summary__label">Quality Issues</div>
               <div class="debug-summary__value">{{ roiDebugSummary.qualityIssueCount }}</div>
             </div>
           </div>
         </div>
 
         <div class="chart-container" style="margin-top: 20px;">
-          <div class="chart-title">关键验收配置</div>
+          <div class="chart-title">Reliability Config</div>
           <el-form :model="reliabilityConfig" label-width="140px">
-            <el-form-item label="关键验收模式">
+            <el-form-item label="Critical Mode">
               <el-switch v-model="reliabilityConfig.critical_mode" />
             </el-form-item>
-            <el-form-item label="目标报警时延(秒)">
+            <el-form-item label="Alarm Latency (sec)">
               <el-input-number v-model="reliabilityConfig.target_alarm_latency_seconds" :min="1" :max="10" :step="0.5" />
             </el-form-item>
-            <el-form-item label="漏水确认帧数">
+            <el-form-item label="Fire Frames">
+              <el-input-number v-model="reliabilityConfig.fire_confirmation_frames" :min="1" :max="10" />
+            </el-form-item>
+            <el-form-item label="Smoke Frames">
+              <el-input-number v-model="reliabilityConfig.smoke_confirmation_frames" :min="1" :max="10" />
+            </el-form-item>
+            <el-form-item label="Water Frames">
               <el-input-number v-model="reliabilityConfig.water_confirmation_frames" :min="1" :max="10" />
             </el-form-item>
-            <el-form-item label="入侵确认帧数">
+            <el-form-item label="Intrusion Frames">
               <el-input-number v-model="reliabilityConfig.intrusion_confirmation_frames" :min="1" :max="10" />
             </el-form-item>
-            <el-form-item label="指示灯确认帧数">
+            <el-form-item label="Indicator Frames">
               <el-input-number v-model="reliabilityConfig.indicator_confirmation_frames" :min="1" :max="10" />
             </el-form-item>
-            <el-form-item label="仪表确认帧数">
+            <el-form-item label="Meter Frames">
               <el-input-number v-model="reliabilityConfig.meter_confirmation_frames" :min="1" :max="10" />
             </el-form-item>
-            <el-form-item label="恢复确认帧数">
+            <el-form-item label="Recovery Frames">
               <el-input-number v-model="reliabilityConfig.recovery_confirmation_frames" :min="1" :max="10" />
             </el-form-item>
-            <el-form-item label="启用 ROI 诊断">
+            <el-form-item label="ROI Diagnostics">
               <el-switch v-model="reliabilityConfig.enable_roi_diagnostics" />
             </el-form-item>
-            <el-form-item label="暗光阈值">
+            <el-form-item label="Fire Min Area">
+              <el-input-number v-model="reliabilityConfig.fire_min_area_ratio" :min="0" :max="1" :step="0.001" :precision="3" />
+            </el-form-item>
+            <el-form-item label="Smoke Min Area">
+              <el-input-number v-model="reliabilityConfig.smoke_min_area_ratio" :min="0" :max="1" :step="0.001" :precision="3" />
+            </el-form-item>
+            <el-form-item label="Dark Threshold">
               <el-input-number v-model="reliabilityConfig.roi_dark_threshold" :min="0" :max="255" />
             </el-form-item>
-            <el-form-item label="过曝阈值">
+            <el-form-item label="Bright Threshold">
               <el-input-number v-model="reliabilityConfig.roi_bright_threshold" :min="0" :max="255" />
             </el-form-item>
-            <el-form-item label="模糊阈值">
+            <el-form-item label="Blur Threshold">
               <el-input-number v-model="reliabilityConfig.roi_blur_threshold" :min="0" :max="500" :step="5" />
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" @click="saveReliabilityConfig">保存配置</el-button>
+              <el-button type="primary" @click="saveReliabilityConfig">Save Config</el-button>
             </el-form-item>
           </el-form>
         </div>
 
         <div class="chart-container" style="margin-top: 20px;">
-          <div class="chart-title">ROI 标注</div>
+          <div class="chart-title">ROI Configuration</div>
+
+          <div v-if="waterAcceptanceRemediation.hasTarget" class="remediation-banner">
+            <div class="remediation-banner__title">Water Remediation Target</div>
+            <div class="remediation-banner__meta">
+              <span v-if="waterAcceptanceRemediation.room">Room {{ waterAcceptanceRemediation.room }}</span>
+              <span v-if="waterAcceptanceRemediation.roiId"> | ROI {{ waterAcceptanceRemediation.roiId }}</span>
+              <span v-if="waterAcceptanceRemediation.issueCode"> | {{ getWaterAcceptanceRemediationIssueText(waterAcceptanceRemediation.issueCode) }}</span>
+            </div>
+          </div>
+
+          <div v-if="remediationCompletionNotice?.resolved" class="remediation-completion">
+            <div>
+              <div class="remediation-completion__title">
+                {{ remediationCompletionNotice.roomCleared ? 'Room Remediation Cleared' : 'Remediation Updated' }}
+              </div>
+              <div class="remediation-completion__meta">
+                <span v-if="remediationCompletionNotice.roomCleared">
+                  All room remediation targets are cleared. Open the room summary or saved reports to finish closeout.
+                </span>
+                <span v-else-if="remediationCompletionNotice.remainingCount > 0">
+                  Current target cleared. {{ remediationCompletionNotice.remainingCount }} room targets remain.
+                </span>
+                <span v-else>
+                  Current target cleared. No remaining room targets.
+                </span>
+              </div>
+            </div>
+            <div class="remediation-completion__actions">
+              <el-button
+                v-if="remediationCompletionNotice.nextTarget"
+                size="small"
+                type="success"
+                @click="openWaterAcceptanceQueueTarget(remediationCompletionNotice.nextTarget)"
+              >
+                Open Next
+              </el-button>
+              <el-button
+                v-if="remediationCompletionNotice.roomCleared"
+                size="small"
+                type="success"
+                plain
+                @click="openWaterAcceptanceRoomCloseout('summary')"
+              >
+                Acceptance Summary
+              </el-button>
+              <el-button
+                v-if="remediationCompletionNotice.roomCleared"
+                size="small"
+                plain
+                @click="openWaterAcceptanceRoomCloseout('history')"
+              >
+                Saved Reports
+              </el-button>
+              <el-button size="small" plain @click="openWaterAcceptanceRoomScope">Room Cameras</el-button>
+              <el-button size="small" @click="clearWaterAcceptanceRemediationCompletionNotice">Dismiss</el-button>
+            </div>
+          </div>
+
+          <div v-if="waterAcceptanceRemediationQueue.hasQueue && !remediationCompletionNotice?.resolved" class="remediation-queue">
+            <div>
+              <div class="remediation-queue__title">Room Remediation Queue</div>
+              <div class="remediation-queue__meta">
+                {{ waterAcceptanceRemediationQueue.room || waterAcceptanceRemediation.room }}
+                | {{ waterAcceptanceRemediationQueue.currentIndex >= 0 ? waterAcceptanceRemediationQueue.currentIndex + 1 : '-' }}/{{ waterAcceptanceRemediationQueue.total }}
+              </div>
+            </div>
+            <div class="remediation-queue__actions">
+              <el-button size="small" plain @click="openWaterAcceptanceRoomScope">Room Cameras</el-button>
+              <el-button
+                size="small"
+                :disabled="!waterAcceptanceRemediationQueue.previousTarget"
+                @click="openWaterAcceptanceQueueTarget(waterAcceptanceRemediationQueue.previousTarget)"
+              >
+                Previous
+              </el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :disabled="!waterAcceptanceRemediationQueue.nextTarget"
+                @click="openWaterAcceptanceQueueTarget(waterAcceptanceRemediationQueue.nextTarget)"
+              >
+                Next
+              </el-button>
+            </div>
+          </div>
+
           <div class="roi-toolbar">
-            <el-switch v-model="drawMode" active-text="标注模式" inactive-text="标注关闭" />
+            <el-switch v-model="drawMode" active-text="Draw Mode" inactive-text="Draw Off" />
             <el-radio-group v-model="roiType" size="small">
-              <el-radio-button value="indicator">指示灯</el-radio-button>
-              <el-radio-button value="meter">仪表</el-radio-button>
+              <el-radio-button value="indicator">Indicator</el-radio-button>
+              <el-radio-button value="meter">Meter</el-radio-button>
+              <el-radio-button value="switch">Switch</el-radio-button>
+              <el-radio-button value="water_leak">Water Leak</el-radio-button>
             </el-radio-group>
           </div>
+
           <div class="roi-list">
-            <div v-if="activeRois.length === 0" class="roi-empty">暂无 ROI</div>
+            <div v-if="activeRois.length === 0" class="roi-empty">No ROI</div>
             <div
               v-for="(roi, index) in activeRois"
               :key="roi.id || `${roiType}-${index}`"
@@ -239,25 +375,281 @@
                 >
                   {{ getSeverityText(getRoiRuntime(roi.id)?.severity) }}
                 </el-tag>
-                <el-button text type="danger" size="small" @click.stop="removeRoi(index)">删除</el-button>
+                <el-button text type="danger" size="small" @click.stop="removeRoi(index)">Delete</el-button>
               </div>
             </div>
           </div>
-          <el-button type="primary" size="small" @click="saveRois">保存 ROI</el-button>
+
+          <div v-if="selectedRoiDraft" class="roi-editor">
+            <div class="roi-editor__title">ROI Settings</div>
+            <el-form :model="selectedRoiDraft" label-width="110px" size="small">
+              <div class="roi-editor__grid">
+                <el-form-item label="Name">
+                  <el-input v-model="selectedRoiDraft.name" />
+                </el-form-item>
+                <el-form-item label="Enabled">
+                  <el-switch v-model="selectedRoiDraft.enabled" />
+                </el-form-item>
+                <el-form-item label="X">
+                  <el-input-number v-model="selectedRoiDraft.x" :min="0" />
+                </el-form-item>
+                <el-form-item label="Y">
+                  <el-input-number v-model="selectedRoiDraft.y" :min="0" />
+                </el-form-item>
+                <el-form-item label="Width">
+                  <el-input-number v-model="selectedRoiDraft.width" :min="1" />
+                </el-form-item>
+                <el-form-item label="Height">
+                  <el-input-number v-model="selectedRoiDraft.height" :min="1" />
+                </el-form-item>
+
+                <template v-if="roiType === 'indicator'">
+                  <el-form-item label="On Meaning">
+                    <el-input v-model="selectedRoiDraft.on_meaning" placeholder="Example: Running" />
+                  </el-form-item>
+                  <el-form-item label="Off Meaning">
+                    <el-input v-model="selectedRoiDraft.off_meaning" placeholder="Example: Stopped / Power Loss" />
+                  </el-form-item>
+                  <el-form-item label="Blink Meaning">
+                    <el-input v-model="selectedRoiDraft.blink_meaning" placeholder="Example: Alarm Active" />
+                  </el-form-item>
+                  <el-form-item label="Normal State">
+                    <el-select v-model="selectedRoiDraft.normal_state" clearable placeholder="Select a normal state">
+                      <el-option label="On" value="on" />
+                      <el-option label="Off" value="off" />
+                      <el-option label="Blink" value="blink" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="Brightness Min">
+                    <el-input-number v-model="selectedRoiDraft.brightness_min" :min="0" :max="255" />
+                  </el-form-item>
+                  <el-form-item label="Alarm Severity">
+                    <el-select v-model="selectedRoiDraft.alarm_severity" placeholder="Select severity">
+                      <el-option label="Info" value="info" />
+                      <el-option label="Warning" value="warning" />
+                      <el-option label="Critical" value="critical" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="Threshold Min">
+                    <el-input-number v-model="selectedRoiDraft.threshold_min" />
+                  </el-form-item>
+                  <el-form-item label="Threshold Max">
+                    <el-input-number v-model="selectedRoiDraft.threshold_max" />
+                  </el-form-item>
+                </template>
+
+                <template v-else-if="roiType === 'meter'">
+                  <el-form-item label="Meter Type">
+                    <el-select v-model="selectedRoiDraft.meter_type">
+                      <el-option label="Analog Pointer" value="analog" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="Unit">
+                    <el-input v-model="selectedRoiDraft.unit" placeholder="A / V / MPa" />
+                  </el-form-item>
+                  <el-form-item label="Scale Min">
+                    <el-input-number v-model="selectedRoiDraft.scale_min" />
+                  </el-form-item>
+                  <el-form-item label="Scale Max">
+                    <el-input-number v-model="selectedRoiDraft.scale_max" />
+                  </el-form-item>
+                  <el-form-item label="Center X">
+                    <el-input-number v-model="selectedRoiDraft.center_x" :min="0" />
+                  </el-form-item>
+                  <el-form-item label="Center Y">
+                    <el-input-number v-model="selectedRoiDraft.center_y" :min="0" />
+                  </el-form-item>
+                  <el-form-item label="Angle Min">
+                    <el-input-number v-model="selectedRoiDraft.angle_min" />
+                  </el-form-item>
+                  <el-form-item label="Angle Max">
+                    <el-input-number v-model="selectedRoiDraft.angle_max" />
+                  </el-form-item>
+                  <el-form-item label="Needle HSV Low" class="roi-editor__full">
+                    <div class="hsv-inputs">
+                      <el-input-number
+                        v-model="selectedRoiDraft.needle_hsv_lower[0]"
+                        aria-label="Needle HSV Low H"
+                        :min="0"
+                        :max="179"
+                      />
+                      <el-input-number
+                        v-model="selectedRoiDraft.needle_hsv_lower[1]"
+                        aria-label="Needle HSV Low S"
+                        :min="0"
+                        :max="255"
+                      />
+                      <el-input-number
+                        v-model="selectedRoiDraft.needle_hsv_lower[2]"
+                        aria-label="Needle HSV Low V"
+                        :min="0"
+                        :max="255"
+                      />
+                    </div>
+                  </el-form-item>
+                  <el-form-item label="Needle HSV High" class="roi-editor__full">
+                    <div class="hsv-inputs">
+                      <el-input-number
+                        v-model="selectedRoiDraft.needle_hsv_upper[0]"
+                        aria-label="Needle HSV High H"
+                        :min="0"
+                        :max="179"
+                      />
+                      <el-input-number
+                        v-model="selectedRoiDraft.needle_hsv_upper[1]"
+                        aria-label="Needle HSV High S"
+                        :min="0"
+                        :max="255"
+                      />
+                      <el-input-number
+                        v-model="selectedRoiDraft.needle_hsv_upper[2]"
+                        aria-label="Needle HSV High V"
+                        :min="0"
+                        :max="255"
+                      />
+                    </div>
+                  </el-form-item>
+                  <el-form-item label="Normal Min">
+                    <el-input-number v-model="selectedRoiDraft.normal_min" />
+                  </el-form-item>
+                  <el-form-item label="Normal Max">
+                    <el-input-number v-model="selectedRoiDraft.normal_max" />
+                  </el-form-item>
+                  <el-form-item label="Warning Min">
+                    <el-input-number v-model="selectedRoiDraft.warning_min" />
+                  </el-form-item>
+                  <el-form-item label="Warning Max">
+                    <el-input-number v-model="selectedRoiDraft.warning_max" />
+                  </el-form-item>
+                  <el-form-item label="Alarm Min">
+                    <el-input-number v-model="selectedRoiDraft.threshold_min" />
+                  </el-form-item>
+                  <el-form-item label="Alarm Max">
+                    <el-input-number v-model="selectedRoiDraft.threshold_max" />
+                  </el-form-item>
+                  <el-form-item label="Display Precision">
+                    <el-input-number v-model="selectedRoiDraft.display_precision" :min="0" :max="3" />
+                  </el-form-item>
+                </template>
+
+                <template v-else-if="roiType === 'switch'">
+                  <el-form-item label="Switch Type">
+                    <el-select v-model="selectedRoiDraft.switch_type">
+                      <el-option label="Selector" value="selector" />
+                      <el-option label="Breaker" value="breaker" />
+                      <el-option label="Toggle" value="toggle" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="Detect Mode">
+                    <el-select v-model="selectedRoiDraft.detect_mode">
+                      <el-option label="Angle" value="angle" />
+                      <el-option label="Endpoint" value="endpoint" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="Center X">
+                    <el-input-number v-model="selectedRoiDraft.center_x" :min="0" />
+                  </el-form-item>
+                  <el-form-item label="Center Y">
+                    <el-input-number v-model="selectedRoiDraft.center_y" :min="0" />
+                  </el-form-item>
+                  <el-form-item label="Angle Min">
+                    <el-input-number v-model="selectedRoiDraft.angle_min" />
+                  </el-form-item>
+                  <el-form-item label="Angle Max">
+                    <el-input-number v-model="selectedRoiDraft.angle_max" />
+                  </el-form-item>
+                  <el-form-item label="Normal State">
+                    <el-input v-model="selectedRoiDraft.normal_state" placeholder="Example: auto" />
+                  </el-form-item>
+                  <el-form-item label="Alarm Severity">
+                    <el-select v-model="selectedRoiDraft.alarm_severity" placeholder="Select severity">
+                      <el-option label="Info" value="info" />
+                      <el-option label="Warning" value="warning" />
+                      <el-option label="Critical" value="critical" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="Label Hint" class="roi-editor__full">
+                    <el-input v-model="selectedRoiDraft.label_hint" placeholder="Example: Auto / Manual, On / Off" />
+                  </el-form-item>
+                  <el-form-item label="State Anchors" class="roi-editor__full">
+                    <el-input
+                      v-model="selectedRoiDraft.states_text"
+                      type="textarea"
+                      :rows="6"
+                      placeholder="[{&quot;code&quot;:&quot;auto&quot;,&quot;label&quot;:&quot;Auto&quot;,&quot;angle&quot;:90},{&quot;code&quot;:&quot;manual&quot;,&quot;label&quot;:&quot;Manual&quot;,&quot;angle&quot;:270}]"
+                    />
+                  </el-form-item>
+                </template>
+
+                <template v-else>
+                  <el-form-item label="Diff Threshold">
+                    <el-input-number v-model="selectedRoiDraft.diff_threshold" :min="1" :max="255" />
+                  </el-form-item>
+                  <el-form-item label="Change Ratio Threshold">
+                    <el-input-number
+                      v-model="selectedRoiDraft.change_ratio_threshold"
+                      :min="0.01"
+                      :max="1"
+                      :step="0.01"
+                      :precision="2"
+                    />
+                  </el-form-item>
+                  <el-form-item label="Alarm Severity">
+                    <el-select v-model="selectedRoiDraft.alarm_severity" placeholder="Select severity">
+                      <el-option label="Info" value="info" />
+                      <el-option label="Warning" value="warning" />
+                      <el-option label="Critical" value="critical" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="Baseline Status">
+                    <div class="baseline-status">
+                      <el-tag :type="selectedRoiRuntime?.baseline_message ? 'warning' : (selectedRoiDraft.baseline_captured_at ? 'success' : 'info')">
+                        {{ getWaterLeakBaselineText(selectedRoiDraft) }}
+                      </el-tag>
+                      <span v-if="selectedRoiDraft.baseline_captured_at" class="preview-status__meta">
+                        {{ formatTime(selectedRoiDraft.baseline_captured_at) }}
+                      </span>
+                      <span v-if="selectedRoiRuntime?.baseline_message" class="baseline-actions__hint">
+                        {{ selectedRoiRuntime.baseline_message }}
+                      </span>
+                    </div>
+                  </el-form-item>
+                  <el-form-item label="Baseline Actions" class="roi-editor__full">
+                    <div class="baseline-actions">
+                      <el-button :disabled="camera.status !== 'analyzing'" @click="captureWaterLeakBaseline">
+                        {{ getWaterLeakBaselineActionText(selectedRoiDraft) }}
+                      </el-button>
+                      <el-button v-if="selectedRoiDraft.baseline_captured_at" @click="clearWaterLeakBaseline">
+                        Clear Baseline
+                      </el-button>
+                      <span class="baseline-actions__hint">
+                        Save ROI first, then collect a baseline while the camera is analyzing. Baseline clearing is immediate.
+                      </span>
+                    </div>
+                  </el-form-item>
+                </template>
+              </div>
+            </el-form>
+          </div>
+
+          <el-empty v-else description="Select an ROI to edit semantics and calibration." />
+          <el-button type="primary" size="small" @click="saveRois">Save ROI</el-button>
         </div>
       </el-col>
     </el-row>
 
-    <el-dialog v-model="copyDialogVisible" title="批量复制 ROI" width="480px">
-      <div class="copy-dialog__hint">选择目标摄像头后，将把当前摄像头的 ROI 配置复制过去。</div>
+    <el-dialog v-model="copyDialogVisible" title="Copy ROI Profile" width="480px">
+      <div class="copy-dialog__hint">
+        Select one or more target cameras. The current camera ROI configuration will be copied to them.
+      </div>
       <el-checkbox-group v-model="copyTargetIds" class="copy-dialog__list">
         <el-checkbox v-for="item in copyCandidates" :key="item.id" :label="item.id">
           {{ item.name }} / {{ item.room || '-' }}
         </el-checkbox>
       </el-checkbox-group>
       <template #footer>
-        <el-button @click="copyDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitCopy">复制</el-button>
+        <el-button @click="copyDialogVisible = false">Cancel</el-button>
+        <el-button type="primary" @click="submitCopy">Copy</el-button>
       </template>
     </el-dialog>
   </div>
@@ -277,22 +669,33 @@ import {
   ElForm,
   ElFormItem,
   ElIcon,
+  ElInput,
   ElInputNumber,
   ElMessage,
+  ElOption,
   ElRadioButton,
   ElRadioGroup,
   ElRow,
+  ElSelect,
   ElSwitch,
   ElTag
 } from 'element-plus'
 import { cameraApi } from '@/utils/api'
+import { useOperationsStore } from '@/stores/operations'
+import { getRiskProfileLabel, getRoomTypeLabel } from '@/utils/cameraRiskProfiles'
 import {
   buildCameraDetailPollingPlan,
+  buildCameraDetailRoiPayload,
+  buildSceneConfigPatch,
+  createSingleFlightRunner,
   MONITOR_REALTIME_EVENT,
   formatRoiValue,
   formatThresholdRange,
+  getRoiRuntimeHint,
   getSeverityBorderColor,
   getSeverityFillColor,
+  getWaterLeakBaselineActionText,
+  getWaterLeakBaselineText,
   isCameraDetailNotFoundError,
   getSeverityTagType,
   getSeverityText,
@@ -300,9 +703,17 @@ import {
   sortRoiResults
 } from '@/utils/roiRealtime'
 import { getCameraSnapshotEmptyText } from '@/utils/watchboardStatusPoster'
+import {
+  buildWaterAcceptanceRoomRoute,
+  buildWaterAcceptanceRemediationCompletionState,
+  buildWaterAcceptanceRemediationQueueState,
+  buildWaterAcceptanceRemediationRoute,
+  parseWaterAcceptanceRemediationQuery
+} from '@/utils/waterAcceptanceRouteQuery'
 
 const route = useRoute()
 const router = useRouter()
+const operationsStore = useOperationsStore()
 
 const camera = ref(null)
 const stats = ref(null)
@@ -311,8 +722,11 @@ const snapshotSrc = ref('')
 const drawMode = ref(false)
 const roiType = ref('indicator')
 const currentRect = ref(null)
+const sceneForm = ref(buildSceneConfigPatch())
 const indicatorRois = ref([])
 const meterRois = ref([])
+const switchRois = ref([])
+const waterLeakRois = ref([])
 const dragStart = ref(null)
 const selectedRoiId = ref('')
 const imageMetrics = ref({ displayWidth: 0, displayHeight: 0, naturalWidth: 0, naturalHeight: 0 })
@@ -330,12 +744,28 @@ const previewState = ref(null)
 const copyDialogVisible = ref(false)
 const copyTargetIds = ref([])
 const copyCandidates = ref([])
+const remediationCompletionCheckRequested = ref(false)
+const remediationCompletionNotice = ref(null)
+const waterAcceptanceRemediation = computed(() => parseWaterAcceptanceRemediationQuery(route.query))
+const waterAcceptanceRoomEntry = computed(() => {
+  const room = waterAcceptanceRemediation.value.room
+  if (!room) {
+    return null
+  }
+  return (operationsStore.overview?.water_acceptance?.rooms || []).find(item => item.room_name === room) || null
+})
+const waterAcceptanceRemediationQueue = computed(() => buildWaterAcceptanceRemediationQueueState({
+  targets: waterAcceptanceRoomEntry.value?.remediation_targets || [],
+  currentCameraId: route.params.id,
+  currentQuery: waterAcceptanceRemediation.value
+}))
 
 let snapshotTimer = null
 let runtimeTimer = null
 
-const activeRois = computed(() => (roiType.value === 'indicator' ? indicatorRois.value : meterRois.value))
+const activeRois = computed(() => getRoiCollection())
 const hasRoiResults = computed(() => roiResultSections.value.some(section => section.items.length > 0))
+const selectedRoiDraft = computed(() => activeRois.value.find(item => item.id === selectedRoiId.value) || null)
 
 const roiResultsById = computed(() => {
   const index = {}
@@ -346,6 +776,7 @@ const roiResultsById = computed(() => {
   }
   return index
 })
+const selectedRoiRuntime = computed(() => roiResultsById.value[selectedRoiId.value] || null)
 
 const overlayRois = computed(() => {
   const decorate = (items, type) => items.map((roi, index) => {
@@ -365,7 +796,9 @@ const overlayRois = computed(() => {
 
   return [
     ...decorate(indicatorRois.value, 'indicator'),
-    ...decorate(meterRois.value, 'meter')
+    ...decorate(meterRois.value, 'meter'),
+    ...decorate(switchRois.value, 'switch'),
+    ...decorate(waterLeakRois.value, 'water_leak')
   ]
 })
 
@@ -373,13 +806,23 @@ const roiResultSections = computed(() => {
   const groups = [
     {
       key: 'indicator',
-      label: '指示灯',
+      label: 'Indicator',
       items: roiResults.value.filter(item => item.roi_type === 'indicator')
     },
     {
       key: 'meter',
-      label: '仪表',
+      label: 'Meter',
       items: roiResults.value.filter(item => item.roi_type === 'meter')
+    },
+    {
+      key: 'switch',
+      label: 'Switch',
+      items: roiResults.value.filter(item => item.roi_type === 'switch')
+    },
+    {
+      key: 'water_leak',
+      label: 'Water Leak',
+      items: roiResults.value.filter(item => item.roi_type === 'water_leak')
     }
   ]
 
@@ -403,12 +846,16 @@ function buildDefaultReliabilityConfig() {
   return {
     critical_mode: false,
     target_alarm_latency_seconds: 3.0,
+    fire_confirmation_frames: 2,
+    smoke_confirmation_frames: 2,
     water_confirmation_frames: 2,
     intrusion_confirmation_frames: 2,
     indicator_confirmation_frames: 3,
     meter_confirmation_frames: 3,
     recovery_confirmation_frames: 2,
     enable_roi_diagnostics: false,
+    fire_min_area_ratio: 0,
+    smoke_min_area_ratio: 0,
     roi_dark_threshold: 10,
     roi_bright_threshold: 245,
     roi_blur_threshold: 0
@@ -422,11 +869,194 @@ function syncReliabilityConfig(config) {
   }
 }
 
+function syncSceneForm(config) {
+  sceneForm.value = buildSceneConfigPatch(config)
+}
+
+function getRoiCollection(kind = roiType.value) {
+  if (kind === 'meter') {
+    return meterRois.value
+  }
+  if (kind === 'switch') {
+    return switchRois.value
+  }
+  if (kind === 'water_leak') {
+    return waterLeakRois.value
+  }
+  return indicatorRois.value
+}
+
+function getDefaultRoiName(kind, index) {
+  const labelMap = {
+    indicator: 'Indicator',
+    meter: 'Meter',
+    switch: 'Switch',
+    water_leak: 'Water Leak'
+  }
+  return `${labelMap[kind] || 'ROI'} ${index + 1}`
+}
+
+function buildRoiId(kind) {
+  const items = getRoiCollection(kind)
+  let seed = items.length + 1
+  let candidate = `${kind}-${seed}`
+  while (items.some(item => item.id === candidate)) {
+    seed += 1
+    candidate = `${kind}-${seed}`
+  }
+  return candidate
+}
+
+function hydrateIndicatorRoi(roi = {}, index = 0) {
+  return {
+    id: roi.id || `indicator-${index + 1}`,
+    name: roi.name || getDefaultRoiName('indicator', index),
+    x: Number(roi.x ?? 0),
+    y: Number(roi.y ?? 0),
+    width: Number(roi.width ?? 0),
+    height: Number(roi.height ?? 0),
+    enabled: roi.enabled !== false,
+    hsv_lower: Array.isArray(roi.hsv_lower) ? [...roi.hsv_lower] : [0, 0, 0],
+    hsv_upper: Array.isArray(roi.hsv_upper) ? [...roi.hsv_upper] : [179, 255, 255],
+    brightness_min: Number(roi.brightness_min ?? 0),
+    blink_enabled: Boolean(roi.blink_enabled),
+    blink_min_hz: Number(roi.blink_min_hz ?? 0),
+    blink_max_hz: Number(roi.blink_max_hz ?? 0),
+    threshold_min: roi.threshold_min ?? null,
+    threshold_max: roi.threshold_max ?? null,
+    on_meaning: roi.on_meaning || '',
+    off_meaning: roi.off_meaning || '',
+    blink_meaning: roi.blink_meaning || '',
+    normal_state: roi.normal_state || '',
+    alarm_severity: roi.alarm_severity || 'warning'
+  }
+}
+
+function hydrateMeterRoi(roi = {}, index = 0) {
+  const centerX = roi.center_x ?? (Number(roi.x ?? 0) + Number(roi.width ?? 0) / 2)
+  const centerY = roi.center_y ?? (Number(roi.y ?? 0) + Number(roi.height ?? 0) / 2)
+  return {
+    id: roi.id || `meter-${index + 1}`,
+    name: roi.name || getDefaultRoiName('meter', index),
+    x: Number(roi.x ?? 0),
+    y: Number(roi.y ?? 0),
+    width: Number(roi.width ?? 0),
+    height: Number(roi.height ?? 0),
+    enabled: roi.enabled !== false,
+    meter_type: roi.meter_type || 'analog',
+    scale_min: Number(roi.scale_min ?? 0),
+    scale_max: Number(roi.scale_max ?? 100),
+    threshold_min: roi.threshold_min ?? null,
+    threshold_max: roi.threshold_max ?? null,
+    unit: roi.unit || '',
+    center_x: Number(centerX ?? 0),
+    center_y: Number(centerY ?? 0),
+    angle_min: roi.angle_min ?? null,
+    angle_max: roi.angle_max ?? null,
+    normal_min: roi.normal_min ?? null,
+    normal_max: roi.normal_max ?? null,
+    warning_min: roi.warning_min ?? null,
+    warning_max: roi.warning_max ?? null,
+    needle_hsv_lower: Array.isArray(roi.needle_hsv_lower) ? [...roi.needle_hsv_lower] : [],
+    needle_hsv_upper: Array.isArray(roi.needle_hsv_upper) ? [...roi.needle_hsv_upper] : [],
+    display_precision: Number(roi.display_precision ?? 0)
+  }
+}
+
+function hydrateSwitchRoi(roi = {}, index = 0) {
+  const states = Array.isArray(roi.states) ? roi.states.map(item => ({ ...item })) : []
+  const centerX = roi.center_x ?? (Number(roi.x ?? 0) + Number(roi.width ?? 0) / 2)
+  const centerY = roi.center_y ?? (Number(roi.y ?? 0) + Number(roi.height ?? 0) / 2)
+  return {
+    id: roi.id || `switch-${index + 1}`,
+    name: roi.name || getDefaultRoiName('switch', index),
+    x: Number(roi.x ?? 0),
+    y: Number(roi.y ?? 0),
+    width: Number(roi.width ?? 0),
+    height: Number(roi.height ?? 0),
+    enabled: roi.enabled !== false,
+    switch_type: roi.switch_type || 'selector',
+    detect_mode: roi.detect_mode || 'angle',
+    center_x: Number(centerX ?? 0),
+    center_y: Number(centerY ?? 0),
+    angle_min: roi.angle_min ?? null,
+    angle_max: roi.angle_max ?? null,
+    states,
+    states_text: JSON.stringify(states, null, 2),
+    normal_state: roi.normal_state || '',
+    alarm_severity: roi.alarm_severity || 'warning',
+    label_hint: roi.label_hint || ''
+  }
+}
+
+function hydrateWaterLeakRoi(roi = {}, index = 0) {
+  const config = roi.config || {}
+  return {
+    id: roi.id || `water_leak-${index + 1}`,
+    name: roi.name || getDefaultRoiName('water_leak', index),
+    x: Number(roi.x ?? 0),
+    y: Number(roi.y ?? 0),
+    width: Number(roi.width ?? 0),
+    height: Number(roi.height ?? 0),
+    enabled: roi.enabled !== false,
+    diff_threshold: Number(roi.diff_threshold ?? config.diff_threshold ?? 20),
+    change_ratio_threshold: Number(roi.change_ratio_threshold ?? config.change_ratio_threshold ?? 0.12),
+    alarm_severity: roi.alarm_severity || config.alarm_severity || 'warning',
+    baseline_image_path: roi.baseline_image_path || config.baseline_image_path || '',
+    baseline_captured_at: roi.baseline_captured_at || config.baseline_captured_at || ''
+  }
+}
+
+function createRoiDraft(kind, rect, index = 0) {
+  const normalizedRect = {
+    x: Math.round(Number(rect.x ?? 0)),
+    y: Math.round(Number(rect.y ?? 0)),
+    width: Math.round(Number(rect.width ?? 0)),
+    height: Math.round(Number(rect.height ?? 0))
+  }
+  const roiBase = {
+    ...normalizedRect,
+    id: buildRoiId(kind),
+    name: getDefaultRoiName(kind, index),
+    enabled: true
+  }
+
+  if (kind === 'meter') {
+    return hydrateMeterRoi({
+      ...roiBase,
+      center_x: roiBase.x + roiBase.width / 2,
+      center_y: roiBase.y + roiBase.height / 2
+    }, index)
+  }
+
+  if (kind === 'switch') {
+    return hydrateSwitchRoi({
+      ...roiBase,
+      center_x: roiBase.x + roiBase.width / 2,
+      center_y: roiBase.y + roiBase.height / 2,
+      states: []
+    }, index)
+  }
+
+  if (kind === 'water_leak') {
+    return hydrateWaterLeakRoi(roiBase, index)
+  }
+
+  return hydrateIndicatorRoi(roiBase, index)
+}
+
 function resetLiveAvailability() {
   liveAvailability.value = {
     snapshotUnavailable: false,
     statsUnavailable: false
   }
+}
+
+function isPersistedWaterLeakRoi(roi) {
+  if (!roi?.id) {
+    return false
+  }
+  return (camera.value?.rois || []).some(item => item?.type === 'water_leak' && item.id === roi.id)
 }
 
 function clamp(value, min, max) {
@@ -502,11 +1132,16 @@ function onDrawMouseUp(event) {
     return
   }
 
-  activeRois.value.push(rect)
+  const draft = createRoiDraft(roiType.value, rect, activeRois.value.length)
+  activeRois.value.push(draft)
+  selectedRoiId.value = draft.id
 }
 
 function removeRoi(index) {
-  activeRois.value.splice(index, 1)
+  const [removed] = activeRois.value.splice(index, 1)
+  if (removed?.id && removed.id === selectedRoiId.value) {
+    selectedRoiId.value = activeRois.value[Math.max(0, index - 1)]?.id || ''
+  }
 }
 
 function onSnapshotLoad(event) {
@@ -557,16 +1192,18 @@ function getDraftOverlayStyle(roi) {
   return getRectStyle(roi)
 }
 
-function buildRoiPayload(items, kind) {
-  return items.map((roi, index) => ({
-    id: roi.id || `${kind}-${index + 1}`,
-    name: roi.name || `ROI ${index + 1}`,
-    x: Math.round(roi.x),
-    y: Math.round(roi.y),
-    width: Math.round(roi.width),
-    height: Math.round(roi.height),
-    enabled: true
-  }))
+function findInvalidSwitchStateConfig() {
+  return switchRois.value.find(roi => {
+    if (typeof roi.states_text !== 'string' || !roi.states_text.trim()) {
+      return false
+    }
+    try {
+      const parsed = JSON.parse(roi.states_text)
+      return !Array.isArray(parsed)
+    } catch {
+      return true
+    }
+  }) || null
 }
 
 function applyRoiResults(items = []) {
@@ -615,6 +1252,115 @@ function selectRoi(roiId, scrollIntoView = false) {
   if (scrollIntoView) {
     scrollToSelectedRoi()
   }
+}
+
+function scrollToRoiConfigSection() {
+  nextTick(() => {
+    const section = document.querySelector('.remediation-banner') || document.querySelector('.roi-toolbar')
+    section?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  })
+}
+
+function applyWaterAcceptanceRemediationSelection() {
+  if (!camera.value) {
+    return
+  }
+
+  const remediation = waterAcceptanceRemediation.value
+  if (!remediation.hasTarget) {
+    return
+  }
+
+  if (remediation.roiType) {
+    roiType.value = remediation.roiType
+  }
+
+  const scopedRois = getRoiCollection(remediation.roiType || roiType.value)
+  if (remediation.roiId) {
+    const hasExactRoi = scopedRois.some(item => item.id === remediation.roiId)
+    if (hasExactRoi) {
+      selectRoi(remediation.roiId, true)
+    }
+  } else if (remediation.roiType === 'water_leak' && scopedRois.length && !selectedRoiId.value) {
+    selectRoi(scopedRois[0].id, true)
+  }
+
+  if (remediation.focus === 'roi') {
+    scrollToRoiConfigSection()
+  }
+}
+
+function clearWaterAcceptanceRemediationCompletionNotice() {
+  remediationCompletionCheckRequested.value = false
+  remediationCompletionNotice.value = null
+}
+
+function requestWaterAcceptanceRemediationCompletionCheck() {
+  if (!waterAcceptanceRemediation.value.hasTarget) {
+    return
+  }
+  remediationCompletionCheckRequested.value = true
+  remediationCompletionNotice.value = null
+}
+
+function evaluateWaterAcceptanceRemediationCompletion() {
+  if (!remediationCompletionCheckRequested.value) {
+    return
+  }
+
+  remediationCompletionCheckRequested.value = false
+  const completionState = buildWaterAcceptanceRemediationCompletionState({
+    targets: waterAcceptanceRoomEntry.value?.remediation_targets || [],
+    currentCameraId: route.params.id,
+    currentQuery: waterAcceptanceRemediation.value
+  })
+  remediationCompletionNotice.value = completionState.resolved ? completionState : null
+}
+
+async function loadWaterAcceptanceRoomQueue(room = waterAcceptanceRemediation.value.room) {
+  const normalizedRoom = typeof room === 'string' ? room.trim() : ''
+  if (!normalizedRoom) {
+    return
+  }
+
+  try {
+    await operationsStore.fetchOverview()
+  } catch (error) {
+    console.error('Load water acceptance room queue failed:', error)
+  }
+}
+
+function openWaterAcceptanceRoomScope() {
+  const room = waterAcceptanceRemediation.value.room
+  if (!room) {
+    return
+  }
+  clearWaterAcceptanceRemediationCompletionNotice()
+  router.push(buildWaterAcceptanceRoomRoute({
+    room,
+    extraQuery: route.query
+  }))
+}
+
+function openWaterAcceptanceRoomCloseout(waterView) {
+  const room = waterAcceptanceRemediation.value.room
+  if (!room) {
+    return
+  }
+  clearWaterAcceptanceRemediationCompletionNotice()
+  router.push(buildWaterAcceptanceRoomRoute({
+    room,
+    waterView,
+    extraQuery: route.query
+  }))
+}
+
+function openWaterAcceptanceQueueTarget(target) {
+  if (!target?.camera_id) {
+    return
+  }
+  clearWaterAcceptanceRemediationCompletionNotice()
+  router.push(buildWaterAcceptanceRemediationRoute(target, route.query))
 }
 
 function handleRealtimeEvent(event) {
@@ -672,12 +1418,17 @@ function handleVisibilityChange() {
 
 async function loadCamera() {
   camera.value = await cameraApi.get(route.params.id)
-  indicatorRois.value = (camera.value?.indicators || []).map(item => ({ ...item }))
-  meterRois.value = (camera.value?.meters || []).map(item => ({ ...item }))
+  indicatorRois.value = (camera.value?.indicators || []).map((item, index) => hydrateIndicatorRoi(item, index))
+  meterRois.value = (camera.value?.meters || []).map((item, index) => hydrateMeterRoi(item, index))
+  switchRois.value = (camera.value?.switches || []).map((item, index) => hydrateSwitchRoi(item, index))
+  waterLeakRois.value = (camera.value?.rois || [])
+    .filter(item => item?.type === 'water_leak')
+    .map((item, index) => hydrateWaterLeakRoi(item, index))
+  syncSceneForm(camera.value?.config)
   syncReliabilityConfig(camera.value?.config)
 }
 
-async function loadStats(options = {}) {
+async function performLoadStats(options = {}) {
   try {
     stats.value = await cameraApi.getStats(route.params.id, { skipErrorLog: Boolean(options.silent) })
     liveAvailability.value.statsUnavailable = false
@@ -692,7 +1443,7 @@ async function loadStats(options = {}) {
   }
 }
 
-async function loadRoiResults(options = {}) {
+async function performLoadRoiResults(options = {}) {
   try {
     const response = await cameraApi.getRoiResults(route.params.id, { skipErrorLog: Boolean(options.silent) })
     applyRoiResults(response?.items || [])
@@ -705,7 +1456,7 @@ async function loadRoiResults(options = {}) {
   }
 }
 
-async function loadPreviewState(options = {}) {
+async function performLoadPreviewState(options = {}) {
   try {
     const response = await cameraApi.getRoiPreview(route.params.id, { skipErrorLog: Boolean(options.silent) })
     previewState.value = response?.preview || null
@@ -718,7 +1469,7 @@ async function loadPreviewState(options = {}) {
   }
 }
 
-async function loadSnapshot(options = {}) {
+async function performLoadSnapshot(options = {}) {
   try {
     const snapshot = await cameraApi.getSnapshot(route.params.id, { skipErrorLog: Boolean(options.silent) })
     if (snapshot?.available === false) {
@@ -740,11 +1491,17 @@ async function loadSnapshot(options = {}) {
   }
 }
 
-async function refreshDetail() {
+const loadStats = createSingleFlightRunner(performLoadStats)
+const loadRoiResults = createSingleFlightRunner(performLoadRoiResults)
+const loadPreviewState = createSingleFlightRunner(performLoadPreviewState)
+const loadSnapshot = createSingleFlightRunner(performLoadSnapshot)
+
+async function performRefreshDetail() {
   try {
     resetLiveAvailability()
     await loadCamera()
     await Promise.all([
+      loadWaterAcceptanceRoomQueue(),
       loadRoiResults({ silent: true }),
       loadPreviewState({ silent: true })
     ])
@@ -759,46 +1516,123 @@ async function refreshDetail() {
       snapshotSrc.value = ''
     }
 
+    evaluateWaterAcceptanceRemediationCompletion()
+    applyWaterAcceptanceRemediationSelection()
     syncLiveTimers()
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '刷新失败')
+    ElMessage.error(error.response?.data?.detail || '閸掗攱鏌婃径杈Е')
   }
 }
+
+const refreshDetail = createSingleFlightRunner(performRefreshDetail)
 
 async function saveReliabilityConfig() {
   try {
     await cameraApi.update(route.params.id, { config: reliabilityConfig.value })
-    ElMessage.success('关键验收配置已保存')
+    ElMessage.success('Reliability config saved.')
     await refreshDetail()
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '保存配置失败')
+    ElMessage.error(error.response?.data?.detail || 'Failed to save reliability config.')
+  }
+}
+
+async function saveSceneTemplate() {
+  try {
+    await cameraApi.update(route.params.id, {
+      config: buildSceneConfigPatch(sceneForm.value)
+    })
+    ElMessage.success('Scene template saved.')
+    await refreshDetail()
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || 'Failed to save scene template.')
   }
 }
 
 async function saveRois() {
+  const invalidSwitch = findInvalidSwitchStateConfig()
+  if (invalidSwitch) {
+    ElMessage.error(`Switch ROI ${invalidSwitch.name || invalidSwitch.id} has invalid state anchor JSON.`)
+    return
+  }
+
   try {
     await Promise.all([
-      cameraApi.updateIndicators(route.params.id, buildRoiPayload(indicatorRois.value, 'indicator')),
-      cameraApi.updateMeters(route.params.id, buildRoiPayload(meterRois.value, 'meter'))
+      cameraApi.updateIndicators(route.params.id, buildCameraDetailRoiPayload(indicatorRois.value, 'indicator')),
+      cameraApi.updateMeters(route.params.id, buildCameraDetailRoiPayload(meterRois.value, 'meter')),
+      cameraApi.updateSwitches(route.params.id, buildCameraDetailRoiPayload(switchRois.value, 'switch')),
+      cameraApi.updateWaterLeakRois(route.params.id, buildCameraDetailRoiPayload(waterLeakRois.value, 'water_leak'))
     ])
-    ElMessage.success('ROI 已保存')
+    requestWaterAcceptanceRemediationCompletionCheck()
+    ElMessage.success('ROI configuration saved.')
     await refreshDetail()
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '保存 ROI 失败')
+    ElMessage.error(error.response?.data?.detail || 'Failed to save ROI configuration.')
+  }
+}
+
+async function captureWaterLeakBaseline() {
+  const roi = selectedRoiDraft.value
+  if (!roi || roiType.value !== 'water_leak') {
+    return
+  }
+  if (!isPersistedWaterLeakRoi(roi)) {
+    ElMessage.error('Please save this water leak ROI before capturing a baseline.')
+    return
+  }
+  if (camera.value?.status !== 'analyzing') {
+    ElMessage.error('The camera must be analyzing before baseline capture can run.')
+    return
+  }
+  try {
+    await cameraApi.captureWaterLeakBaseline(route.params.id, roi.id)
+    requestWaterAcceptanceRemediationCompletionCheck()
+    ElMessage.success('Water leak baseline captured.')
+    await refreshDetail()
+    await loadRoiResults({ silent: true })
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || 'Failed to capture water leak baseline.')
+  }
+}
+
+async function clearWaterLeakBaseline() {
+  const roi = selectedRoiDraft.value
+  if (!roi || roiType.value !== 'water_leak' || !roi.baseline_captured_at) {
+    return
+  }
+  if (!isPersistedWaterLeakRoi(roi)) {
+    ElMessage.error('Please save this water leak ROI before clearing its baseline.')
+    return
+  }
+
+  try {
+    await cameraApi.clearWaterLeakBaseline(route.params.id, roi.id)
+    ElMessage.success('Water leak baseline cleared.')
+    await refreshDetail()
+    await loadRoiResults({ silent: true })
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || 'Failed to clear water leak baseline.')
   }
 }
 
 async function startPreview() {
+  const invalidSwitch = findInvalidSwitchStateConfig()
+  if (invalidSwitch) {
+    ElMessage.error(`Switch ROI ${invalidSwitch.name || invalidSwitch.id} has invalid state anchor JSON.`)
+    return
+  }
+
   try {
     previewState.value = await cameraApi.startRoiPreview(route.params.id, {
-      indicators: buildRoiPayload(indicatorRois.value, 'indicator'),
-      meters: buildRoiPayload(meterRois.value, 'meter').map(item => ({ ...item, meter_type: 'analog' })),
+      indicators: buildCameraDetailRoiPayload(indicatorRois.value, 'indicator'),
+      meters: buildCameraDetailRoiPayload(meterRois.value, 'meter'),
+      switches: buildCameraDetailRoiPayload(switchRois.value, 'switch'),
+      water_leak_rois: buildCameraDetailRoiPayload(waterLeakRois.value, 'water_leak'),
       duration_seconds: previewDuration.value
     })
-    ElMessage.success('已开始草稿试跑')
+    ElMessage.success('ROI preview started.')
     await loadRoiResults({ silent: true })
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '试跑失败')
+    ElMessage.error(error.response?.data?.detail || 'Failed to start ROI preview.')
   }
 }
 
@@ -806,10 +1640,10 @@ async function clearPreview() {
   try {
     await cameraApi.clearRoiPreview(route.params.id)
     previewState.value = null
-    ElMessage.success('已结束试跑')
+    ElMessage.success('ROI preview stopped.')
     await loadRoiResults({ silent: true })
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '结束试跑失败')
+    ElMessage.error(error.response?.data?.detail || 'Failed to stop ROI preview.')
   }
 }
 
@@ -826,7 +1660,7 @@ async function captureAnnotationSample() {
     })
     ElMessage.success(`Sample queued: ${item.filename || item.id}`)
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '抓取标注样本失败')
+    ElMessage.error(error.response?.data?.detail || 'Failed to queue annotation sample.')
   }
 }
 
@@ -841,46 +1675,46 @@ async function openCopyDialog() {
     copyTargetIds.value = []
     copyDialogVisible.value = true
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '加载摄像头列表失败')
+    ElMessage.error(error.response?.data?.detail || 'Failed to load copy targets.')
   }
 }
 
 async function submitCopy() {
   try {
     const response = await cameraApi.copyRoiProfile(route.params.id, copyTargetIds.value)
-    ElMessage.success(`已复制到 ${response.copied} 台摄像头`)
+    ElMessage.success(`Copied ROI profile to ${response.copied} camera(s).`)
     copyDialogVisible.value = false
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '复制失败')
+    ElMessage.error(error.response?.data?.detail || 'Failed to copy ROI profile.')
   }
 }
 
 async function startAnalysis() {
   try {
     await cameraApi.startAnalysis(route.params.id)
-    ElMessage.success('已启动分析')
+    ElMessage.success('Analysis started.')
     await refreshDetail()
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '启动失败')
+    ElMessage.error(error.response?.data?.detail || 'Failed to start analysis.')
   }
 }
 
 async function stopAnalysis() {
   try {
     await cameraApi.stopAnalysis(route.params.id)
-    ElMessage.success('已停止分析')
+    ElMessage.success('Analysis stopped.')
     await refreshDetail()
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '停止失败')
+    ElMessage.error(error.response?.data?.detail || 'Failed to stop analysis.')
   }
 }
 
 function getCameraTypeText(type) {
   const map = {
-    hikvision: '海康威视',
-    ezviz: '萤石',
-    dahua: '大华',
-    uniview: '宇视'
+    hikvision: 'Hikvision',
+    ezviz: 'EZVIZ',
+    dahua: 'Dahua',
+    uniview: 'Uniview'
   }
   return map[type] || type || '-'
 }
@@ -891,13 +1725,22 @@ function getStatusTag(status) {
 }
 
 function getStatusText(status) {
-  const map = { online: '在线', offline: '离线', analyzing: '分析中', error: '异常' }
+  const map = { online: 'Online', offline: 'Offline', analyzing: 'Analyzing', error: 'Error' }
   return map[status] || status || '-'
 }
 
 function getRoiTypeText(type) {
-  const map = { indicator: '指示灯', meter: '仪表' }
+  const map = { indicator: 'Indicator', meter: 'Meter', switch: 'Switch', water_leak: 'Water Leak' }
   return map[type] || type || '-'
+}
+
+function getWaterAcceptanceRemediationIssueText(issueCode) {
+  const map = {
+    baseline_file_missing: 'Baseline file missing',
+    baseline_missing: 'Baseline missing',
+    no_roi: 'No water ROI configured'
+  }
+  return map[issueCode] || issueCode || 'Remediation'
 }
 
 function getQualityText(item) {
@@ -906,34 +1749,38 @@ function getQualityText(item) {
   }
 
   const map = {
-    normal: '正常',
-    too_dark: '过暗',
-    too_bright: '过曝',
-    blurry: '模糊',
-    invalid_roi: 'ROI 无效'
+    normal: 'Normal',
+    too_dark: 'Too Dark',
+    too_bright: 'Too Bright',
+    blurry: 'Blurry',
+    invalid_roi: 'Invalid ROI'
   }
   return map[item.quality_status] || item.quality_status || '-'
 }
 
 function formatConfirmation(item) {
   if (item?.required_confirmation_count === undefined) {
-    return item?.confirmed ? '已确认' : '-'
+    return item?.confirmed ? 'Confirmed' : '-'
   }
-  return `${item.confirmation_count || 0}/${item.required_confirmation_count}${item.confirmed ? '（已确认）' : '（确认中）'}`
+  return `${item.confirmation_count || 0}/${item.required_confirmation_count}${item.confirmed ? ' confirmed' : ' pending'}`
 }
 
 function formatState(item) {
+  if (item?.state_label) {
+    return item.state_label
+  }
+
   if (!item?.state) {
     return '-'
   }
 
   const map = {
-    normal: '正常',
-    on: '亮',
-    off: '灭',
-    high: '偏高',
-    low: '偏低',
-    unavailable: '不可用'
+    normal: 'Normal',
+    on: 'On',
+    off: 'Off',
+    high: 'High',
+    low: 'Low',
+    unavailable: 'Unavailable'
   }
   return map[item.state] || item.state
 }
@@ -945,19 +1792,62 @@ function formatUptime(seconds) {
 
   const hours = Math.floor(seconds / 3600)
   const minutes = Math.floor((seconds % 3600) / 60)
-  return `${hours} 小时 ${minutes} 分钟`
+  return `${hours}h ${minutes}m`
+}
+
+function formatTime(value) {
+  if (!value) {
+    return '-'
+  }
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return String(value)
+  }
+  return date.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  })
 }
 
 function formatInterval(value) {
   if (value === null || value === undefined) {
     return '-'
   }
-  return `${Number(value).toFixed(2)} 秒`
+  return `${Number(value).toFixed(2)} s`
 }
 
 watch(() => camera.value?.status, () => {
   syncLiveTimers()
 })
+
+watch(
+  () => route.params.id,
+  async (cameraId, previousCameraId) => {
+    if (!cameraId || cameraId === previousCameraId) {
+      return
+    }
+    await refreshDetail()
+  }
+)
+
+watch(
+  () => ({
+    room: waterAcceptanceRemediation.value.room,
+    roiId: waterAcceptanceRemediation.value.roiId,
+    roiType: waterAcceptanceRemediation.value.roiType,
+    issueCode: waterAcceptanceRemediation.value.issueCode,
+    focus: waterAcceptanceRemediation.value.focus
+  }),
+  (current) => {
+    loadWaterAcceptanceRoomQueue(current.room).catch(() => null)
+    applyWaterAcceptanceRemediationSelection()
+  }
+)
 
 onMounted(async () => {
   window.addEventListener(MONITOR_REALTIME_EVENT, handleRealtimeEvent)
@@ -1110,12 +2000,103 @@ onUnmounted(() => {
   margin-top: 8px;
 }
 
+.scene-form :deep(.el-select),
+.scene-form :deep(.el-input),
+.roi-editor :deep(.el-select),
+.roi-editor :deep(.el-input) {
+  width: 100%;
+}
+
 .roi-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.remediation-banner {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fff7ed;
+}
+
+.remediation-banner__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #9a3412;
+}
+
+.remediation-banner__meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #9f1239;
+}
+
+.remediation-completion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  background: #f0fdf4;
+  flex-wrap: wrap;
+}
+
+.remediation-completion__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #15803d;
+}
+
+.remediation-completion__meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.remediation-completion__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.remediation-queue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+  background: #eff6ff;
+  flex-wrap: wrap;
+}
+
+.remediation-queue__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d4ed8;
+}
+
+.remediation-queue__meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.remediation-queue__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -1154,11 +2135,60 @@ onUnmounted(() => {
   color: #94a3b8;
 }
 
+.roi-editor {
+  margin-bottom: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.roi-editor__title {
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.roi-editor__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+.roi-editor__full {
+  grid-column: 1 / -1;
+}
+
+.hsv-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.hsv-inputs :deep(.el-input-number) {
+  width: 100%;
+}
+
 .preview-status {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.baseline-status,
+.baseline-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.baseline-actions__hint {
+  font-size: 12px;
+  color: #64748b;
 }
 
 .preview-status__meta,
@@ -1198,3 +2228,6 @@ onUnmounted(() => {
   margin-top: 16px;
 }
 </style>
+
+
+

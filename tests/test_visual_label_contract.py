@@ -1,6 +1,7 @@
 from backend.core.video_processor import VideoProcessor
 from backend.models.camera import Camera, CameraConfig
 from backend.models.camera import CameraType
+from backend.models.config import SystemConfig
 from backend.services.camera_service import CameraService
 
 
@@ -56,3 +57,14 @@ def test_alert_callback_ignores_unknown_detection_labels():
 
     assert len(alarms.created) == 1
     assert alarms.created[0][0].alarm_type.value == "abnormal"
+
+
+def test_system_config_round_trips_fire_smoke_model_path():
+    config = SystemConfig.from_dict(
+        {
+            "model_path": "./assets/models/general.pt",
+            "fire_smoke_model_path": "./assets/models/fire-smoke.pt",
+        }
+    )
+
+    assert config.to_dict()["fire_smoke_model_path"] == "./assets/models/fire-smoke.pt"

@@ -252,11 +252,7 @@ def create_ai_alarm(
         maximum = threshold.get("max")
         current_value = roi_payload.get("current_value")
         severity = roi_payload.get("severity", "warning")
-        roi_name = roi_payload.get("roi_name") or roi_payload.get("roi_id") or "ROI"
-        description = (
-            f"ROI {roi_name} current value {current_value} is outside threshold range "
-            f"[{minimum}, {maximum}] (severity: {severity})"
-        )
+        description = _build_roi_alarm_description(roi_payload)
         trigger_value = current_value
         threshold_value = maximum if maximum is not None else minimum
         severity_level_map = {
@@ -294,6 +290,46 @@ def create_ai_alarm(
         threshold_value=threshold_value,
         occurred_at=occurred_at,
     )
+
+
+def _build_roi_alarm_description(roi_payload: Dict[str, Any]) -> str:
+    cabinet_name = str(roi_payload.get("cabinet_name") or "").strip()
+    scene_name = str(roi_payload.get("scene_name") or "").strip()
+    camera_name = str(roi_payload.get("camera_name") or "").strip()
+    roi_name = str(roi_payload.get("roi_name") or roi_payload.get("roi_id") or "ROI").strip()
+    roi_type = str(roi_payload.get("roi_type") or "").strip()
+    quality_status = str(roi_payload.get("quality_status") or "").strip()
+    context_name = cabinet_name or scene_name or camera_name
+    subject = " ".join(part for part in (context_name, roi_name) if part).strip() or roi_name
+
+    if quality_status and quality_status != "normal":
+        return f"{subject} 图像质量异常：{quality_status}"
+
+    current_text = str(
+        roi_payload.get("display_value")
+        or roi_payload.get("state_label")
+        or roi_payload.get("state")
+        or roi_payload.get("current_value")
+        or "-"
+    ).strip()
+    expected_text = str(roi_payload.get("normal_state_label") or roi_payload.get("normal_state") or "").strip()
+    threshold = roi_payload.get("threshold") or {}
+    minimum = threshold.get("min")
+    maximum = threshold.get("max")
+
+    if roi_type == "meter":
+        if minimum is not None or maximum is not None:
+            return f"{subject} 当前值 {current_text}，超出阈值范围 [{minimum}, {maximum}]"
+        return f"{subject} 当前值 {current_text}"
+
+    if roi_type in {"indicator", "switch"}:
+        if expected_text and current_text and current_text != expected_text:
+            return f"{subject} 状态为{current_text}，偏离正常状态{expected_text}"
+        return f"{subject} 状态为{current_text}"
+
+    if minimum is not None or maximum is not None:
+        return f"{subject} 当前值 {current_text}，超出阈值范围 [{minimum}, {maximum}]"
+    return f"{subject} 当前状态 {current_text}"
 
 
 def create_sensor_alarm(sensor, sensor_data, threshold_event: Dict[str, Any]) -> Alarm:

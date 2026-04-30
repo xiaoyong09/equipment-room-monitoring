@@ -40,7 +40,28 @@ export const cameraApi = {
   getSnapshot: (id, options = {}) => api.get(`/cameras/${id}/snapshot`, options),
   captureAnnotationSample: (id, data) => api.post(`/cameras/${id}/annotation-sample`, data),
   updateIndicators: (id, indicators) => api.post(`/cameras/${id}/indicators`, indicators),
-  updateMeters: (id, meters) => api.post(`/cameras/${id}/meters`, meters)
+  updateMeters: (id, meters) => api.post(`/cameras/${id}/meters`, meters),
+  updateSwitches: (id, switches) => api.post(`/cameras/${id}/switches`, switches),
+  updateWaterLeakRois: (id, items) => api.post(`/cameras/${id}/water-leak-rois`, items),
+  captureWaterLeakBaseline: (id, roiId) => api.post(`/cameras/${id}/water-leak-rois/${roiId}/baseline`),
+  clearWaterLeakBaseline: (id, roiId) => api.delete(`/cameras/${id}/water-leak-rois/${roiId}/baseline`),
+  bulkCaptureWaterLeakBaselines: (cameraIds, operator = '') => api.post('/cameras/bulk/water-leak-baselines/capture', {
+    camera_ids: cameraIds,
+    operator
+  }),
+  bulkClearWaterLeakBaselines: (cameraIds, operator = '') => api.post('/cameras/bulk/water-leak-baselines/clear', {
+    camera_ids: cameraIds,
+    operator
+  }),
+  getWaterLeakCommissioningSummary: (cameraIds) => api.post('/cameras/bulk/water-leak-commissioning-summary', {
+    camera_ids: cameraIds
+  }),
+  saveWaterLeakAcceptanceReport: (report) => api.post('/cameras/bulk/water-leak-acceptance-reports', { report }),
+  listWaterLeakAcceptanceReports: () => api.get('/cameras/bulk/water-leak-acceptance-reports'),
+  cleanupWaterLeakAcceptanceReports: (payload = {}) => api.post('/cameras/bulk/water-leak-acceptance-reports/cleanup', payload),
+  getWaterLeakAcceptanceReport: (reportId) => api.get(`/cameras/bulk/water-leak-acceptance-reports/${encodeURIComponent(reportId)}`),
+  deleteWaterLeakAcceptanceReport: (reportId) => api.delete(`/cameras/bulk/water-leak-acceptance-reports/${encodeURIComponent(reportId)}`),
+  getWaterLeakAcceptanceReportDownloadUrl: (reportId, kind) => `/api/cameras/bulk/water-leak-acceptance-reports/${encodeURIComponent(reportId)}/download/${encodeURIComponent(kind)}`
 }
 
 export const sensorApi = {

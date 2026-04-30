@@ -56,7 +56,15 @@ from backend.services.sensor_service import SensorService
 from backend.services.voice_service import VoiceService
 from backend.models.config import SystemConfig, validate_alarm_delivery_config
 from backend.models.model_registry import load_visual_model_registry, set_active_visual_model
-from backend.models.camera import CameraConfig, CameraIndicator, CameraMeter, CameraROI, CameraType
+from backend.models.camera import (
+    CameraConfig,
+    CameraIndicator,
+    CameraMeter,
+    CameraROI,
+    CameraSwitch,
+    CameraType,
+    merge_camera_config_patch,
+)
 from backend.models.sensor import SensorType
 
 
@@ -764,7 +772,8 @@ async def create_camera(camera_data: dict):
         password=camera_data.get("password", ""),
         room=camera_data.get("room", ""),
         location=camera_data.get("location", ""),
-        rtsp_url=camera_data.get("rtsp_url", "")
+        rtsp_url=camera_data.get("rtsp_url", ""),
+        config=camera_data.get("config", {}) if isinstance(camera_data.get("config"), dict) else {},
     )
     return camera.to_dict()
 
@@ -788,17 +797,16 @@ async def update_camera(camera_id: str, camera_data: dict):
     for key, value in camera_data.items():
         if key == "config" and isinstance(value, dict):
             current_config = camera.config if isinstance(camera.config, CameraConfig) else CameraConfig()
-            for config_key, config_value in value.items():
-                if hasattr(current_config, config_key):
-                    setattr(current_config, config_key, config_value)
-            camera.config = current_config
+            camera.config = merge_camera_config_patch(current_config, value)
             continue
 
         if hasattr(camera, key):
             setattr(camera, key, value)
     
     camera_service.update_camera(camera)
-    return camera.to_dict()
+    payload = camera.to_dict()
+    payload["runtime_sync"] = camera_service.sync_runtime_config(camera.id)
+    return payload
 
 
 @app.delete("/api/cameras/{camera_id}")
@@ -837,6 +845,100 @@ async def bulk_stop_camera_analysis(data: dict):
         raise HTTPException(status_code=500, detail="鏈嶅姟鏈垵濮嬪寲")
     camera_ids = list(data.get("camera_ids") or [])
     return camera_service.bulk_stop_analysis(camera_ids)
+
+
+@app.post("/api/cameras/bulk/water-leak-baselines/capture")
+async def bulk_capture_camera_water_leak_baselines(data: dict):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    camera_ids = list(data.get("camera_ids") or [])
+    operator = str(data.get("operator", "") or "").strip()
+    return camera_service.bulk_capture_water_leak_baselines(camera_ids, operator=operator)
+
+
+@app.post("/api/cameras/bulk/water-leak-baselines/clear")
+async def bulk_clear_camera_water_leak_baselines(data: dict):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    camera_ids = list(data.get("camera_ids") or [])
+    operator = str(data.get("operator", "") or "").strip()
+    return camera_service.bulk_clear_water_leak_baselines(camera_ids, operator=operator)
+
+
+@app.post("/api/cameras/bulk/water-leak-commissioning-summary")
+async def bulk_water_leak_commissioning_summary(data: dict):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    camera_ids = list(data.get("camera_ids") or [])
+    return camera_service.build_water_leak_commissioning_summary(camera_ids)
+
+
+@app.post("/api/cameras/bulk/water-leak-acceptance-reports")
+async def create_water_leak_acceptance_report(data: dict = Body(...)):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    report = dict(data.get("report") or data)
+    return camera_service.save_water_leak_acceptance_report(report)
+
+
+@app.get("/api/cameras/bulk/water-leak-acceptance-reports")
+async def list_water_leak_acceptance_reports():
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    return camera_service.list_water_leak_acceptance_reports()
+
+
+@app.post("/api/cameras/bulk/water-leak-acceptance-reports/cleanup")
+async def cleanup_water_leak_acceptance_reports(data: dict = Body(default={})):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    return camera_service.cleanup_water_leak_acceptance_reports(
+        retention_count=data.get("retention_count"),
+        retention_days=data.get("retention_days"),
+    )
+
+
+@app.get("/api/cameras/bulk/water-leak-acceptance-reports/{report_id}")
+async def get_water_leak_acceptance_report(report_id: str):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    try:
+        return camera_service.get_water_leak_acceptance_report(report_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/cameras/bulk/water-leak-acceptance-reports/{report_id}")
+async def delete_water_leak_acceptance_report(report_id: str):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    deleted = camera_service.delete_water_leak_acceptance_report(report_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=report_id)
+    return {"deleted": True, "report_id": report_id}
+
+
+@app.get("/api/cameras/bulk/water-leak-acceptance-reports/{report_id}/download/{kind}")
+async def download_water_leak_acceptance_report(report_id: str, kind: str):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+
+    media_types = {
+        "json": "application/json",
+        "markdown": "text/markdown; charset=utf-8",
+        "md": "text/markdown; charset=utf-8",
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "pdf": "application/pdf",
+    }
+
+    try:
+        path, normalized_kind = camera_service.resolve_water_leak_acceptance_report_artifact(report_id, kind)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"unsupported report artifact: {kind}") from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    return FileResponse(path, media_type=media_types.get(normalized_kind, "application/octet-stream"), filename=path.name)
 
 
 @app.post("/api/cameras/{camera_id}/stop")
@@ -882,6 +984,8 @@ async def start_camera_roi_preview(camera_id: str, payload: dict):
             camera_id,
             payload.get("indicators") or [],
             payload.get("meters") or [],
+            payload.get("switches") or [],
+            payload.get("water_leak_rois") or [],
             duration_seconds=int(payload.get("duration_seconds", 90)),
         )
     except ValueError as exc:
@@ -979,12 +1083,20 @@ async def update_camera_indicators(camera_id: str, indicators: list = Body(...))
             blink_max_hz=float(item.get("blink_max_hz", 0.0)),
             threshold_min=item.get("threshold_min"),
             threshold_max=item.get("threshold_max"),
+            on_meaning=item.get("on_meaning", ""),
+            off_meaning=item.get("off_meaning", ""),
+            blink_meaning=item.get("blink_meaning", ""),
+            normal_state=item.get("normal_state", ""),
+            alarm_severity=item.get("alarm_severity", ""),
         ))
 
     camera.rois = updated_rois
     camera.indicators = updated_indicators
     camera_service.update_camera(camera)
-    return {"updated": len(indicators)}
+    return {
+        "updated": len(indicators),
+        "runtime_sync": camera_service.sync_runtime_config(camera.id),
+    }
 
 
 @app.post("/api/cameras/{camera_id}/meters")
@@ -1025,12 +1137,171 @@ async def update_camera_meters(camera_id: str, meters: list = Body(...)):
             scale_max=float(item.get("scale_max", 100.0)),
             threshold_min=item.get("threshold_min"),
             threshold_max=item.get("threshold_max"),
+            unit=item.get("unit", ""),
+            center_x=item.get("center_x"),
+            center_y=item.get("center_y"),
+            angle_min=item.get("angle_min"),
+            angle_max=item.get("angle_max"),
+            normal_min=item.get("normal_min"),
+            normal_max=item.get("normal_max"),
+            warning_min=item.get("warning_min"),
+            warning_max=item.get("warning_max"),
+            needle_hsv_lower=list(item.get("needle_hsv_lower") or []),
+            needle_hsv_upper=list(item.get("needle_hsv_upper") or []),
+            display_precision=int(item.get("display_precision", 0)),
         ))
 
     camera.rois = updated_rois
     camera.meters = updated_meters
     camera_service.update_camera(camera)
-    return {"updated": len(meters)}
+    return {
+        "updated": len(meters),
+        "runtime_sync": camera_service.sync_runtime_config(camera.id),
+    }
+
+
+@app.post("/api/cameras/{camera_id}/switches")
+async def update_camera_switches(camera_id: str, switches: list = Body(...)):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="链路未初始化")
+    camera = camera_service.get_camera(camera_id)
+    if not camera:
+        raise HTTPException(status_code=404, detail="摄像头不存在")
+    if not isinstance(switches, list):
+        raise HTTPException(status_code=400, detail="无效的参数")
+
+    updated_rois = [r for r in camera.rois if r.type != "switch"]
+    updated_switches = []
+    for item in switches:
+        if not isinstance(item, dict):
+            continue
+        updated_rois.append(CameraROI(
+            id=item.get("id", ""),
+            name=item.get("name", ""),
+            type="switch",
+            x=int(item.get("x", 0)),
+            y=int(item.get("y", 0)),
+            width=int(item.get("width", 0)),
+            height=int(item.get("height", 0)),
+            enabled=bool(item.get("enabled", True)),
+        ))
+        updated_switches.append(CameraSwitch(
+            id=item.get("id", ""),
+            name=item.get("name", ""),
+            x=int(item.get("x", 0)),
+            y=int(item.get("y", 0)),
+            width=int(item.get("width", 0)),
+            height=int(item.get("height", 0)),
+            enabled=bool(item.get("enabled", True)),
+            switch_type=item.get("switch_type", "selector"),
+            detect_mode=item.get("detect_mode", "angle"),
+            center_x=item.get("center_x"),
+            center_y=item.get("center_y"),
+            angle_min=item.get("angle_min"),
+            angle_max=item.get("angle_max"),
+            states=[dict(state) for state in (item.get("states") or []) if isinstance(state, dict)],
+            normal_state=item.get("normal_state", ""),
+            alarm_severity=item.get("alarm_severity", ""),
+            label_hint=item.get("label_hint", ""),
+        ))
+
+    camera.rois = updated_rois
+    camera.switches = updated_switches
+    camera_service.update_camera(camera)
+    return {
+        "updated": len(switches),
+        "runtime_sync": camera_service.sync_runtime_config(camera.id),
+    }
+
+
+@app.post("/api/cameras/{camera_id}/water-leak-rois")
+async def update_camera_water_leak_rois(camera_id: str, water_leak_rois: list = Body(...)):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    camera = camera_service.get_camera(camera_id)
+    if not camera:
+        raise HTTPException(status_code=404, detail="摄像头不存在")
+    if not isinstance(water_leak_rois, list):
+        raise HTTPException(status_code=400, detail="无效的参数")
+
+    updated_rois = [r for r in camera.rois if r.type != "water_leak"]
+    existing_water_rois = {
+        str(getattr(item, "id", "")).strip(): item
+        for item in camera.rois
+        if getattr(item, "type", "") == "water_leak"
+    }
+    for item in water_leak_rois:
+        if not isinstance(item, dict):
+            continue
+        roi_id = str(item.get("id", "")).strip()
+        x = int(item.get("x", 0))
+        y = int(item.get("y", 0))
+        width = int(item.get("width", 0))
+        height = int(item.get("height", 0))
+        existing_roi = existing_water_rois.get(roi_id)
+        preserved_baseline = {}
+        if existing_roi:
+            same_geometry = (
+                int(getattr(existing_roi, "x", 0)) == x
+                and int(getattr(existing_roi, "y", 0)) == y
+                and int(getattr(existing_roi, "width", 0)) == width
+                and int(getattr(existing_roi, "height", 0)) == height
+            )
+            if same_geometry:
+                preserved_baseline = {
+                    key: value
+                    for key, value in dict(getattr(existing_roi, "config", {}) or {}).items()
+                    if str(key).startswith("baseline_") and value not in (None, "")
+                }
+        updated_rois.append(
+            CameraROI(
+                id=roi_id,
+                name=item.get("name", ""),
+                type="water_leak",
+                x=x,
+                y=y,
+                width=width,
+                height=height,
+                enabled=bool(item.get("enabled", True)),
+                config={
+                    "diff_threshold": int(item.get("diff_threshold", 20)),
+                    "change_ratio_threshold": float(item.get("change_ratio_threshold", 0.12)),
+                    "alarm_severity": item.get("alarm_severity", "warning"),
+                    **preserved_baseline,
+                },
+            )
+        )
+
+    camera.rois = updated_rois
+    camera_service.update_camera(camera)
+    return {
+        "updated": len(water_leak_rois),
+        "runtime_sync": camera_service.sync_runtime_config(camera.id),
+    }
+
+
+@app.post("/api/cameras/{camera_id}/water-leak-rois/{roi_id}/baseline")
+async def capture_camera_water_leak_baseline(camera_id: str, roi_id: str):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    try:
+        return camera_service.capture_water_leak_baseline(camera_id, roi_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/cameras/{camera_id}/water-leak-rois/{roi_id}/baseline")
+async def clear_camera_water_leak_baseline(camera_id: str, roi_id: str):
+    if not camera_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    try:
+        return camera_service.clear_water_leak_baseline(camera_id, roi_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 # ==================== 浼犳劅鍣ˋPI ====================

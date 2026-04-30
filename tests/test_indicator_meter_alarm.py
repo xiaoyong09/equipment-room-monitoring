@@ -1,8 +1,10 @@
 import numpy as np
 import pickle
+from types import SimpleNamespace
 
 from backend.core.video_processor import AIEngine, ProcessorConfig, VideoProcessor
 from backend.models.alarm import AlarmType, create_ai_alarm
+from backend.models.camera import CameraMeter
 from backend.services.alarm_service import AlarmService
 from backend.services.camera_service import CameraService
 from backend.services.database import DatabaseService
@@ -15,6 +17,27 @@ def test_indicator_alarm_triggered():
 
 
 def test_build_roi_alarm_payload():
+    camera = SimpleNamespace(
+        id="cam-1",
+        name="Camera 1",
+        config=SimpleNamespace(scene_name="A01进线柜", cabinet_name="1号低压进线柜"),
+        indicators=[],
+        meters=[
+            SimpleNamespace(
+                id="roi-1",
+                name="Main Meter",
+                unit="A",
+                display_precision=1,
+                normal_min=20.0,
+                normal_max=70.0,
+                warning_min=10.0,
+                warning_max=80.0,
+                threshold_min=10.0,
+                threshold_max=80.0,
+            )
+        ],
+        switches=[],
+    )
     roi_result = {
         "roi_id": "roi-1",
         "roi_name": "Main Meter",
@@ -23,18 +46,33 @@ def test_build_roi_alarm_payload():
         "threshold_min": 10,
         "threshold_max": 80,
         "severity": "warning",
+        "state": "high",
+        "quality_status": "normal",
     }
-    payload = CameraService._build_roi_alarm_payload("cam-1", roi_result)
+    payload = CameraService._build_roi_alarm_payload(camera, roi_result)
 
     assert payload == {
         "camera_id": "cam-1",
+        "camera_name": "Camera 1",
+        "scene_name": "A01进线柜",
+        "cabinet_name": "1号低压进线柜",
         "roi_id": "roi-1",
         "roi_name": "Main Meter",
         "roi_type": "meter",
         "current_value": 42.5,
+        "display_value": "42.5 A",
+        "unit": "A",
+        "state": "high",
+        "state_label": "偏高",
+        "normal_state": "",
+        "normal_state_label": "",
+        "quality_status": "normal",
+        "quality_ok": True,
+        "threshold_min": 10.0,
+        "threshold_max": 80.0,
         "threshold": {
-            "min": 10,
-            "max": 80,
+            "min": 10.0,
+            "max": 80.0,
         },
         "severity": "warning",
     }
@@ -73,6 +111,21 @@ def test_process_frame_emits_normalized_roi_results_and_abnormal_detections_only
                 "meter_type": "analog",
             }
         ],
+        switches=[
+            {
+                "id": "switch-1",
+                "name": "Selector Switch",
+                "x": 0,
+                "y": 0,
+                "width": 4,
+                "height": 4,
+                "normal_state": "auto",
+                "states": [
+                    {"code": "auto", "label": "自动", "angle": 90.0},
+                    {"code": "manual", "label": "手动", "angle": 270.0},
+                ],
+            }
+        ],
     )
     processor = VideoProcessor(config)
     monkeypatch.setattr(
@@ -80,22 +133,32 @@ def test_process_frame_emits_normalized_roi_results_and_abnormal_detections_only
         lambda *args, **kwargs: "off",
     )
     monkeypatch.setattr(
-        "backend.core.video_processor.detect_meter_value_stub",
+        "backend.core.video_processor.detect_meter_value",
         lambda *args, **kwargs: 21.0,
+    )
+    monkeypatch.setattr(
+        "backend.core.video_processor.detect_switch_state",
+        lambda *args, **kwargs: {
+            "state": "manual",
+            "state_label": "手动",
+            "confidence": 0.95,
+            "angle": 270.0,
+        },
     )
     monkeypatch.setattr(processor.motion_detector, "detect", lambda frame: (False, 0.0))
 
     frame = np.zeros((10, 10, 3), dtype=np.uint8)
     result = processor.process_frame(frame)
 
-    assert len(result.detections) == 1
-    assert result.detections[0]["roi_id"] == "meter-1"
-    assert result.detections[0]["is_abnormal"] is True
+    assert len(result.detections) == 2
+    assert {item["roi_id"] for item in result.detections} == {"meter-1", "switch-1"}
+    assert all(item["is_abnormal"] is True for item in result.detections)
 
-    assert len(result.roi_results) == 2
+    assert len(result.roi_results) == 3
 
     indicator_result = next(item for item in result.roi_results if item["roi_id"] == "indicator-1")
     meter_result = next(item for item in result.roi_results if item["roi_id"] == "meter-1")
+    switch_result = next(item for item in result.roi_results if item["roi_id"] == "switch-1")
 
     assert indicator_result == {
         "roi_id": "indicator-1",
@@ -118,6 +181,20 @@ def test_process_frame_emits_normalized_roi_results_and_abnormal_detections_only
         "is_abnormal": True,
         "severity": "warning",
         "state": "high",
+    }
+    assert switch_result == {
+        "roi_id": "switch-1",
+        "roi_name": "Selector Switch",
+        "roi_type": "switch",
+        "value": 270.0,
+        "threshold_min": None,
+        "threshold_max": None,
+        "is_abnormal": True,
+        "severity": "warning",
+        "state": "manual",
+        "state_label": "手动",
+        "normal_state": "auto",
+        "confidence": 0.95,
     }
     assert isinstance(indicator_result["value"], float)
     assert isinstance(indicator_result["threshold_min"], float)
@@ -150,6 +227,18 @@ def test_add_camera_propagates_indicator_and_meter_roi_config(monkeypatch):
                 "height": 8,
             }
         ],
+        "switches": [
+            {
+                "id": "switch-1",
+                "name": "Selector Switch",
+                "x": 9,
+                "y": 10,
+                "width": 11,
+                "height": 12,
+                "switch_type": "selector",
+                "detect_mode": "angle",
+            }
+        ],
     }
 
     monkeypatch.setattr(VideoProcessor, "load_model", lambda self, model_path="yolov8n.pt": True)
@@ -162,6 +251,7 @@ def test_add_camera_propagates_indicator_and_meter_roi_config(monkeypatch):
     assert processor is not None
     assert processor.config.indicators == config["indicators"]
     assert processor.config.meters == config["meters"]
+    assert processor.config.switches == config["switches"]
 
 
 def test_add_camera_allows_roi_only_startup_when_model_load_fails(monkeypatch):
@@ -187,6 +277,18 @@ def test_add_camera_allows_roi_only_startup_when_model_load_fails(monkeypatch):
                 "height": 8,
             }
         ],
+        "switches": [
+            {
+                "id": "switch-1",
+                "name": "Selector Switch",
+                "x": 9,
+                "y": 10,
+                "width": 11,
+                "height": 12,
+                "switch_type": "selector",
+                "detect_mode": "angle",
+            }
+        ],
     }
 
     monkeypatch.setattr(VideoProcessor, "load_model", lambda self, model_path="yolov8n.pt": False)
@@ -204,6 +306,74 @@ def test_add_camera_allows_roi_only_startup_when_model_load_fails(monkeypatch):
     assert processor is not None
     assert processor.config.indicators == config["indicators"]
     assert processor.config.meters == config["meters"]
+    assert processor.config.switches == config["switches"]
+
+
+def test_add_camera_uses_dedicated_fire_smoke_model_for_fire_smoke_only_tasks(monkeypatch):
+    engine = AIEngine()
+    calls = []
+    config = {
+        "model_path": "./assets/models/general.pt",
+        "fire_smoke_model_path": "./assets/models/fire-smoke.pt",
+        "detect_types": ["fire", "smoke"],
+    }
+
+    def fake_load_model(self, model_path="yolov8n.pt", use_gpu=True):
+        calls.append(("general", model_path, use_gpu))
+        return False
+
+    def fake_load_fire_smoke_model(self, model_path, use_gpu=True):
+        calls.append(("fire_smoke", model_path, use_gpu))
+        return True
+
+    monkeypatch.setattr(VideoProcessor, "load_model", fake_load_model)
+    monkeypatch.setattr(VideoProcessor, "load_fire_smoke_model", fake_load_fire_smoke_model, raising=False)
+    monkeypatch.setattr(VideoProcessor, "probe_stream", lambda self, attempts=2, delay=0.2: True)
+    monkeypatch.setattr(VideoProcessor, "start", lambda self: None)
+
+    assert engine.add_camera("cam-fire-smoke", "rtsp://example", config) is True
+    assert calls == [("fire_smoke", "./assets/models/fire-smoke.pt", True)]
+
+
+def test_process_frame_combines_general_and_fire_smoke_detections(monkeypatch):
+    import backend.core.video_processor as video_processor_module
+
+    class FakeBox:
+        def __init__(self, cls_id, confidence):
+            self.cls = np.array([cls_id])
+            self.conf = np.array([confidence])
+            self.xyxy = np.array([[0, 0, 10, 10]])
+
+    class FakeResult:
+        def __init__(self, boxes):
+            self.boxes = boxes
+
+    class FakeYOLO:
+        def __init__(self, names, boxes):
+            self.names = names
+            self._boxes = boxes
+
+        def __call__(self, frame, verbose=False):
+            return [FakeResult(self._boxes)]
+
+    monkeypatch.setattr(video_processor_module, "YOLO_AVAILABLE", True)
+    monkeypatch.setattr(video_processor_module, "YOLO", FakeYOLO)
+
+    processor = VideoProcessor(
+        ProcessorConfig(
+            camera_id="cam-dual-model",
+            detect_types=["fire", "intrusion"],
+            analyze_interval=0.0,
+        )
+    )
+    processor.motion_detector.detect = lambda frame: (False, 0.0)
+    processor.model = FakeYOLO({0: "person"}, [FakeBox(0, 0.91)])
+    processor.fire_smoke_model = FakeYOLO({0: "fire"}, [FakeBox(0, 0.96)])
+
+    result = processor.process_frame(np.zeros((12, 12, 3), dtype=np.uint8))
+    labels = [item["label"] for item in result.detections]
+
+    assert labels == ["intrusion", "fire"]
 
 
 def test_process_frame_caches_latest_roi_results(monkeypatch):
@@ -225,7 +395,7 @@ def test_process_frame_caches_latest_roi_results(monkeypatch):
     )
     processor = VideoProcessor(config)
     monkeypatch.setattr(
-        "backend.core.video_processor.detect_meter_value_stub",
+        "backend.core.video_processor.detect_meter_value",
         lambda *args, **kwargs: 21.0,
     )
     monkeypatch.setattr(processor.motion_detector, "detect", lambda frame: (False, 0.0))
@@ -274,7 +444,7 @@ def test_process_frame_emits_roi_update_callback_with_normalized_results(monkeyp
         roi_update_callback=lambda camera_id, results: roi_updates.append((camera_id, results)),
     )
     monkeypatch.setattr(
-        "backend.core.video_processor.detect_meter_value_stub",
+        "backend.core.video_processor.detect_meter_value",
         lambda *args, **kwargs: 21.0,
     )
     monkeypatch.setattr(processor.motion_detector, "detect", lambda frame: (False, 0.0))
@@ -299,6 +469,54 @@ def test_process_frame_emits_roi_update_callback_with_normalized_results(monkeyp
             ],
         )
     ]
+
+
+def test_switch_roi_uses_confirmation_flow_in_critical_mode(monkeypatch):
+    roi_updates = []
+    config = ProcessorConfig(
+        camera_id="cam-switch-confirm",
+        critical_mode=True,
+        indicator_confirmation_frames=2,
+        switches=[
+            {
+                "id": "switch-confirm",
+                "name": "Selector Switch",
+                "x": 0,
+                "y": 0,
+                "width": 4,
+                "height": 4,
+                "normal_state": "auto",
+                "states": [
+                    {"code": "auto", "label": "自动", "angle": 90.0},
+                    {"code": "manual", "label": "手动", "angle": 270.0},
+                ],
+            }
+        ],
+    )
+    processor = VideoProcessor(
+        config,
+        roi_update_callback=lambda camera_id, results: roi_updates.append((camera_id, results)),
+    )
+    monkeypatch.setattr(
+        "backend.core.video_processor.detect_switch_state",
+        lambda *args, **kwargs: {
+            "state": "manual",
+            "state_label": "手动",
+            "confidence": 0.96,
+            "angle": 270.0,
+        },
+    )
+    monkeypatch.setattr(processor.motion_detector, "detect", lambda frame: (False, 0.0))
+
+    first = processor.process_frame(np.zeros((10, 10, 3), dtype=np.uint8))
+    second = processor.process_frame(np.zeros((10, 10, 3), dtype=np.uint8))
+
+    assert first.detections == []
+    assert len(second.detections) == 1
+    assert second.detections[0]["roi_id"] == "switch-confirm"
+    assert second.detections[0]["label"] == "switch"
+    assert roi_updates[-1][1][0]["confirmed"] is True
+    assert roi_updates[-1][1][0]["confirmation_count"] == 2
 
 
 def test_roi_results_include_confirmation_and_quality_metadata(monkeypatch):
@@ -388,7 +606,7 @@ def test_meter_severity_scales_with_distance_outside_threshold(monkeypatch):
         "meter-critical": 30.0,
     }
     monkeypatch.setattr(
-        "backend.core.video_processor.detect_meter_value_stub",
+        "backend.core.video_processor.detect_meter_value",
         lambda _roi_frame, _meter_type, meter: readings[meter["id"]],
     )
     monkeypatch.setattr(processor.motion_detector, "detect", lambda frame: (False, 0.0))
@@ -411,10 +629,23 @@ def test_create_ai_alarm_includes_stable_roi_payload():
     ]
     roi_payload = {
         "camera_id": "cam-7",
+        "camera_name": "Camera 7",
+        "scene_name": "A07进线柜",
+        "cabinet_name": "7号低压进线柜",
         "roi_id": "roi-7",
         "roi_name": "Line Meter",
         "roi_type": "meter",
         "current_value": 88.4,
+        "display_value": "88.4 A",
+        "unit": "A",
+        "state": "high",
+        "state_label": "偏高",
+        "normal_state": "",
+        "normal_state_label": "",
+        "quality_status": "normal",
+        "quality_ok": True,
+        "threshold_min": 10.0,
+        "threshold_max": 80.0,
         "threshold": {
             "min": 10.0,
             "max": 80.0,
@@ -433,7 +664,42 @@ def test_create_ai_alarm_includes_stable_roi_payload():
     assert alarm.data["detections"] == detections
     assert alarm.data["roi"] == roi_payload
     assert alarm.trigger_value == 88.4
-    assert alarm.description == "ROI Line Meter current value 88.4 is outside threshold range [10.0, 80.0] (severity: error)"
+    assert alarm.description == "7号低压进线柜 Line Meter 当前值 88.4 A，超出阈值范围 [10.0, 80.0]"
+
+
+def test_create_ai_alarm_describes_switch_state_with_expected_normal_state():
+    alarm = create_ai_alarm(
+        "cam-9",
+        "Camera 9",
+        AlarmType.ABNORMAL,
+        [{"label": "switch", "roi_id": "switch-1"}],
+        roi_payload={
+            "camera_id": "cam-9",
+            "camera_name": "Camera 9",
+            "scene_name": "A09切换柜",
+            "cabinet_name": "切换柜",
+            "roi_id": "switch-1",
+            "roi_name": "转换开关",
+            "roi_type": "switch",
+            "current_value": 270.0,
+            "display_value": "手动",
+            "unit": "",
+            "state": "manual",
+            "state_label": "手动",
+            "normal_state": "auto",
+            "normal_state_label": "自动",
+            "quality_status": "normal",
+            "quality_ok": True,
+            "threshold_min": None,
+            "threshold_max": None,
+            "threshold": {"min": None, "max": None},
+            "severity": "warning",
+        },
+    )
+
+    assert "转换开关" in alarm.description
+    assert "手动" in alarm.description
+    assert "自动" in alarm.description
 
 
 def test_load_model_retries_when_torch_weights_only_compat_breaks(tmp_path, monkeypatch):
@@ -601,6 +867,24 @@ def test_alert_callback_enriches_roi_alarm_payload(tmp_path, monkeypatch):
     alarm_service = AlarmService(db)
     service = CameraService(db, alarm_service)
     camera = service.create_camera(name="Camera A", ip="192.0.2.10")
+    camera.config.scene_name = "A01进线柜"
+    camera.config.cabinet_name = "1号低压进线柜"
+    camera.meters = [
+        CameraMeter(
+            id="meter-1",
+            name="Line Meter",
+            x=0,
+            y=0,
+            width=10,
+            height=10,
+            meter_type="analog",
+            unit="A",
+            display_precision=1,
+            threshold_min=10.0,
+            threshold_max=80.0,
+        )
+    ]
+    service.update_camera(camera)
 
     created = []
 
@@ -622,6 +906,9 @@ def test_alert_callback_enriches_roi_alarm_payload(tmp_path, monkeypatch):
                 "threshold_min": 10.0,
                 "threshold_max": 80.0,
                 "severity": "error",
+                "state": "high",
+                "quality_status": "normal",
+                "quality_ok": True,
             }
         ],
     )
@@ -631,10 +918,23 @@ def test_alert_callback_enriches_roi_alarm_payload(tmp_path, monkeypatch):
     assert cooldown == 60
     assert alarm.data["roi"] == {
         "camera_id": camera.id,
+        "camera_name": "Camera A",
+        "scene_name": "A01进线柜",
+        "cabinet_name": "1号低压进线柜",
         "roi_id": "meter-1",
         "roi_name": "Line Meter",
         "roi_type": "meter",
         "current_value": 88.4,
+        "display_value": "88.4 A",
+        "unit": "A",
+        "state": "high",
+        "state_label": "偏高",
+        "normal_state": "",
+        "normal_state_label": "",
+        "quality_status": "normal",
+        "quality_ok": True,
+        "threshold_min": 10.0,
+        "threshold_max": 80.0,
         "threshold": {
             "min": 10.0,
             "max": 80.0,
@@ -643,6 +943,7 @@ def test_alert_callback_enriches_roi_alarm_payload(tmp_path, monkeypatch):
     }
     assert alarm.trigger_value == 88.4
     assert alarm.threshold_value == 80.0
+    assert alarm.description == "1号低压进线柜 Line Meter 当前值 88.4 A，超出阈值范围 [10.0, 80.0]"
 
 
 def test_alarm_cooldown_is_scoped_by_roi_id(tmp_path):

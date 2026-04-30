@@ -1,8 +1,9 @@
 from backend.models.camera import CameraStatus
 from backend.models.camera import Camera
+from backend.models.camera import CameraSwitch
 from backend.models.camera import CameraType
 from backend.models.config import SystemConfig
-from backend.core.video_processor import VideoProcessor
+from backend.core.video_processor import ProcessorConfig, VideoProcessor
 from backend.services.alarm_service import AlarmService
 from backend.services.camera_service import CameraService
 from backend.services.database import DatabaseService
@@ -327,11 +328,76 @@ def test_start_analysis_passes_runtime_use_gpu_setting_to_ai_engine(tmp_path):
         ),
     )
     service._ai_engine = CapturingEngine()
+    camera.config.scene_name = "A01进线柜"
+    camera.config.cabinet_name = "1号低压进线柜"
+    camera.config.primary_task = "cabinet-status"
+    camera.switches = [
+        CameraSwitch(
+            id="switch-1",
+            name="转换开关",
+            x=10,
+            y=20,
+            width=30,
+            height=40,
+            switch_type="selector",
+            detect_mode="angle",
+            states=[
+                {"code": "auto", "label": "自动", "angle": 90.0},
+                {"code": "manual", "label": "手动", "angle": 270.0},
+            ],
+            normal_state="auto",
+        )
+    ]
 
     result = service.start_analysis(camera.id)
 
     assert result is True
     assert captured["config"]["use_gpu"] is False
+    assert captured["config"]["scene_name"] == "A01进线柜"
+    assert captured["config"]["cabinet_name"] == "1号低压进线柜"
+    assert captured["config"]["primary_task"] == "cabinet-status"
+    assert captured["config"]["switches"][0]["switch_type"] == "selector"
+
+
+def test_start_roi_preview_propagates_switches_to_processor(tmp_path):
+    db = DatabaseService(str(tmp_path / "monitor.db"))
+    alarms = AlarmService(db)
+    service = CameraService(db, alarms)
+    camera = service.create_camera(name="preview-camera", ip="192.0.2.70", rtsp_url="rtsp://192.0.2.70/live")
+
+    updates = {}
+
+    class FakeProcessor:
+        def update_config(self, **kwargs):
+            updates.update(kwargs)
+
+    service._processors[camera.id] = FakeProcessor()
+
+    preview = service.start_roi_preview(
+        camera.id,
+        indicators=[],
+        meters=[],
+        switches=[
+            {
+                "id": "switch-preview-1",
+                "name": "试跑开关",
+                "x": 1,
+                "y": 2,
+                "width": 3,
+                "height": 4,
+                "switch_type": "breaker",
+                "detect_mode": "endpoint",
+                "states": [
+                    {"code": "on", "label": "合", "y": 0.1},
+                    {"code": "off", "label": "分", "y": 0.9},
+                ],
+            }
+        ],
+        duration_seconds=30,
+    )
+
+    assert preview["switches"][0]["switch_type"] == "breaker"
+    assert updates["switches"][0]["detect_mode"] == "endpoint"
 
 
 def test_create_camera_generates_vendor_specific_rtsp_url(tmp_path):
@@ -351,3 +417,221 @@ def test_create_camera_generates_vendor_specific_rtsp_url(tmp_path):
 
     assert "cam/realmonitor" in camera.rtsp_url
     assert "subtype=1" in camera.rtsp_url
+
+
+def test_start_analysis_uses_main_stream_when_sub_stream_disabled():
+    captured = {}
+    camera = Camera(
+        id="cam-main-stream",
+        name="main-stream-camera",
+        ip="192.0.2.72",
+        rtsp_url="rtsp://192.0.2.72/live",
+        rtsp_main="rtsp://192.0.2.72/main",
+        rtsp_sub="rtsp://192.0.2.72/sub",
+    )
+    camera.config.use_sub_stream = False
+    processor = object()
+
+    class FakeDb:
+        def get_camera(self, camera_id):
+            return camera if camera_id == camera.id else None
+
+        def update_camera_status(self, camera_id, status):
+            return True
+
+    class FakeAlarmService:
+        pass
+
+    class CapturingEngine:
+        def add_camera(self, camera_id, stream_url, config, alert_callback=None, roi_update_callback=None):
+            captured["stream_url"] = stream_url
+            captured["config"] = dict(config)
+            return True
+
+        def get_processor(self, camera_id):
+            return processor
+
+        def remove_camera(self, camera_id):
+            return True
+
+    service = CameraService(FakeDb(), FakeAlarmService())
+    service._ai_engine = CapturingEngine()
+
+    result = service.start_analysis(camera.id)
+
+    assert result is True
+    assert captured["stream_url"] == "rtsp://192.0.2.72/main"
+    assert captured["config"]["use_sub_stream"] is False
+
+
+def test_start_analysis_passes_room_risk_and_detect_types_to_runtime():
+    captured = {}
+    camera = Camera(
+        id="cam-runtime-config",
+        name="runtime-config-camera",
+        ip="192.0.2.73",
+        rtsp_url="rtsp://192.0.2.73/live",
+        rtsp_main="rtsp://192.0.2.73/main",
+        rtsp_sub="rtsp://192.0.2.73/sub",
+    )
+    camera.config.room_type = "water_pump"
+    camera.config.risk_profile = "water_intrusion"
+    camera.config.detect_types = ["water_leak", "intrusion"]
+    processor = object()
+
+    class FakeDb:
+        def get_camera(self, camera_id):
+            return camera if camera_id == camera.id else None
+
+        def update_camera_status(self, camera_id, status):
+            return True
+
+    class FakeAlarmService:
+        pass
+
+    class CapturingEngine:
+        def add_camera(self, camera_id, stream_url, config, alert_callback=None, roi_update_callback=None):
+            captured["stream_url"] = stream_url
+            captured["config"] = dict(config)
+            return True
+
+        def get_processor(self, camera_id):
+            return processor
+
+        def remove_camera(self, camera_id):
+            return True
+
+    service = CameraService(FakeDb(), FakeAlarmService())
+    service._ai_engine = CapturingEngine()
+
+    result = service.start_analysis(camera.id)
+
+    assert result is True
+    assert captured["config"]["room_type"] == "water_pump"
+    assert captured["config"]["risk_profile"] == "water_intrusion"
+    assert captured["config"]["detect_types"] == ["water_leak", "intrusion"]
+
+
+def test_start_analysis_passes_fire_smoke_model_path_to_runtime():
+    captured = {}
+    runtime_config = SystemConfig()
+    setattr(runtime_config, "fire_smoke_model_path", "./assets/models/fire-smoke.pt")
+    camera = Camera(
+        id="cam-fire-smoke-runtime",
+        name="fire-smoke-runtime-camera",
+        ip="192.0.2.74",
+        rtsp_url="rtsp://192.0.2.74/live",
+        rtsp_main="rtsp://192.0.2.74/main",
+        rtsp_sub="rtsp://192.0.2.74/sub",
+    )
+    camera.config.detect_types = ["fire", "smoke"]
+    processor = object()
+
+    class FakeDb:
+        def get_camera(self, camera_id):
+            return camera if camera_id == camera.id else None
+
+        def update_camera_status(self, camera_id, status):
+            return True
+
+    class FakeAlarmService:
+        pass
+
+    class CapturingEngine:
+        def add_camera(self, camera_id, stream_url, config, alert_callback=None, roi_update_callback=None):
+            captured["config"] = dict(config)
+            return True
+
+        def get_processor(self, camera_id):
+            return processor
+
+        def remove_camera(self, camera_id):
+            return True
+
+    service = CameraService(FakeDb(), FakeAlarmService(), system_config=runtime_config)
+    service._ai_engine = CapturingEngine()
+
+    result = service.start_analysis(camera.id)
+
+    assert result is True
+    assert captured["config"]["fire_smoke_model_path"] == "./assets/models/fire-smoke.pt"
+
+
+def test_sync_runtime_config_hot_applies_reliability_fields_to_running_processor():
+    camera = Camera(
+        id="cam-runtime-sync",
+        name="runtime-sync-camera",
+        ip="192.0.2.80",
+        rtsp_url="rtsp://192.0.2.80/sub",
+        rtsp_sub="rtsp://192.0.2.80/sub",
+        rtsp_main="rtsp://192.0.2.80/main",
+    )
+    camera.config.critical_mode = True
+    camera.config.fire_confirmation_frames = 3
+    camera.config.smoke_min_area_ratio = 0.02
+    camera.config.motion_threshold = 0.3
+    camera.config.detect_types = ["fire", "smoke", "intrusion"]
+
+    processor = VideoProcessor(
+        ProcessorConfig(
+            camera_id=camera.id,
+            stream_url=camera.rtsp_sub,
+            detect_types=["fire", "smoke", "intrusion"],
+            motion_threshold=0.1,
+        )
+    )
+    processor.model = object()
+    processor.fire_smoke_model = object()
+
+    class FakeDb:
+        def get_camera(self, camera_id):
+            return camera if camera_id == camera.id else None
+
+        def save_camera(self, _camera):
+            return True
+
+    class FakeAlarmService:
+        pass
+
+    service = CameraService(FakeDb(), FakeAlarmService())
+    service._processors[camera.id] = processor
+
+    result = service.sync_runtime_config(camera.id)
+
+    assert result["processor_active"] is True
+    assert result["applied"] is True
+    assert result["restart_required"] is False
+    assert processor.config.critical_mode is True
+    assert processor.config.fire_confirmation_frames == 3
+    assert processor.config.smoke_min_area_ratio == 0.02
+    assert processor.motion_detector.threshold == 0.3
+
+
+def test_sync_runtime_config_marks_restart_required_when_stream_source_changes():
+    camera = Camera(
+        id="cam-runtime-restart",
+        name="runtime-restart-camera",
+        ip="192.0.2.81",
+        rtsp_url="rtsp://192.0.2.81/sub",
+        rtsp_sub="rtsp://192.0.2.81/sub",
+        rtsp_main="rtsp://192.0.2.81/main",
+    )
+    processor = VideoProcessor(
+        ProcessorConfig(
+            camera_id=camera.id,
+            stream_url=camera.rtsp_sub,
+            detect_types=["intrusion"],
+            use_sub_stream=True,
+        )
+    )
+    processor.model = object()
+    service = CameraService(type("FakeDb", (), {"get_camera": lambda self, camera_id: camera if camera_id == camera.id else None})(), type("FakeAlarmService", (), {})())
+    service._processors[camera.id] = processor
+
+    camera.config.use_sub_stream = False
+    result = service.sync_runtime_config(camera.id)
+
+    assert result["processor_active"] is True
+    assert result["restart_required"] is True
+    assert "stream_source_changed" in result["restart_reasons"]
+    assert processor.config.use_sub_stream is True

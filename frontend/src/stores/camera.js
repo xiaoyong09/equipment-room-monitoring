@@ -6,11 +6,13 @@ export const useCameraStore = defineStore('camera', () => {
   const cameras = ref([])
   const loading = ref(false)
   const currentCamera = ref(null)
+  const currentRoomFilter = ref('')
 
-  async function fetchCameras(room) {
+  async function fetchCameras(room = currentRoomFilter.value) {
+    currentRoomFilter.value = typeof room === 'string' ? room : ''
     loading.value = true
     try {
-      cameras.value = await cameraApi.getAll(room)
+      cameras.value = await cameraApi.getAll(currentRoomFilter.value || undefined)
     } catch (error) {
       console.error('获取摄像头列表失败:', error)
     } finally {
@@ -112,6 +114,82 @@ export const useCameraStore = defineStore('camera', () => {
     }
   }
 
+  async function bulkCaptureWaterLeakBaselines(ids, operator = '') {
+    try {
+      const result = await cameraApi.bulkCaptureWaterLeakBaselines(ids, operator)
+      await fetchCameras()
+      return result
+    } catch (error) {
+      console.error('批量采集积水基线失败:', error)
+      throw error
+    }
+  }
+
+  async function bulkClearWaterLeakBaselines(ids, operator = '') {
+    try {
+      const result = await cameraApi.bulkClearWaterLeakBaselines(ids, operator)
+      await fetchCameras()
+      return result
+    } catch (error) {
+      console.error('批量清除积水基线失败:', error)
+      throw error
+    }
+  }
+
+  async function getWaterLeakCommissioningSummary(ids) {
+    try {
+      return await cameraApi.getWaterLeakCommissioningSummary(ids)
+    } catch (error) {
+      console.error('获取积水调试摘要失败:', error)
+      throw error
+    }
+  }
+
+  async function saveWaterLeakAcceptanceReport(report) {
+    try {
+      return await cameraApi.saveWaterLeakAcceptanceReport(report)
+    } catch (error) {
+      console.error('Save water acceptance report failed:', error)
+      throw error
+    }
+  }
+
+  async function listWaterLeakAcceptanceReports() {
+    try {
+      return await cameraApi.listWaterLeakAcceptanceReports()
+    } catch (error) {
+      console.error('Load water acceptance report history failed:', error)
+      throw error
+    }
+  }
+
+  async function getWaterLeakAcceptanceReport(reportId) {
+    try {
+      return await cameraApi.getWaterLeakAcceptanceReport(reportId)
+    } catch (error) {
+      console.error('Load water acceptance report failed:', error)
+      throw error
+    }
+  }
+
+  async function deleteWaterLeakAcceptanceReport(reportId) {
+    try {
+      return await cameraApi.deleteWaterLeakAcceptanceReport(reportId)
+    } catch (error) {
+      console.error('Delete water acceptance report failed:', error)
+      throw error
+    }
+  }
+
+  async function cleanupWaterLeakAcceptanceReports(payload = {}) {
+    try {
+      return await cameraApi.cleanupWaterLeakAcceptanceReports(payload)
+    } catch (error) {
+      console.error('Cleanup water acceptance reports failed:', error)
+      throw error
+    }
+  }
+
   async function captureAnnotationSample(id, data) {
     try {
       return await cameraApi.captureAnnotationSample(id, data)
@@ -134,6 +212,14 @@ export const useCameraStore = defineStore('camera', () => {
     stopAnalysis,
     bulkStartAnalysis,
     bulkStopAnalysis,
+    bulkCaptureWaterLeakBaselines,
+    bulkClearWaterLeakBaselines,
+    getWaterLeakCommissioningSummary,
+    saveWaterLeakAcceptanceReport,
+    listWaterLeakAcceptanceReports,
+    getWaterLeakAcceptanceReport,
+    deleteWaterLeakAcceptanceReport,
+    cleanupWaterLeakAcceptanceReports,
     captureAnnotationSample
   }
 })
