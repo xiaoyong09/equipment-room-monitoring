@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import UTC, datetime
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ DEFAULT_INDICATORS_PATH = PROJECT_ROOT / "docs" / "pilot-a01-indicators.json"
 DEFAULT_METERS_PATH = PROJECT_ROOT / "docs" / "pilot-a01-meters.json"
 DEFAULT_SWITCHES_PATH = PROJECT_ROOT / "docs" / "pilot-a01-switches.json"
 DEFAULT_BACKUP_DIR = PROJECT_ROOT / "backups" / "camera-scene-templates"
+TEMPLATE_VERSION = "pilot-a01-v1"
 
 
 def _read_json(path: str | Path, expected_type: type, label: str) -> Any:
@@ -151,19 +153,49 @@ def validate_template_bundle(bundle: Dict[str, Any]) -> list[Dict[str, str]]:
     return issues
 
 
-def build_validation_summary(bundle: Dict[str, Any]) -> Dict[str, Any]:
+def _bundle_counts(bundle: Dict[str, Any]) -> Dict[str, int]:
+    return {
+        "indicators": len(bundle.get("indicators") or []),
+        "meters": len(bundle.get("meters") or []),
+        "switches": len(bundle.get("switches") or []),
+    }
+
+
+def build_template_hash(bundle: Dict[str, Any]) -> str:
+    payload = {
+        "version": TEMPLATE_VERSION,
+        "config": bundle.get("config") or {},
+        "indicators": bundle.get("indicators") or [],
+        "meters": bundle.get("meters") or [],
+        "switches": bundle.get("switches") or [],
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def build_template_validation(bundle: Dict[str, Any]) -> Dict[str, Any]:
     issues = validate_template_bundle(bundle)
     return {
         "ok": not issues,
-        "validate_only": True,
-        "bundle_paths": dict(bundle.get("paths") or {}),
-        "counts": {
-            "indicators": len(bundle.get("indicators") or []),
-            "meters": len(bundle.get("meters") or []),
-            "switches": len(bundle.get("switches") or []),
-        },
-        "scene": dict(bundle.get("config") or {}),
+        "template_version": TEMPLATE_VERSION,
+        "template_hash": build_template_hash(bundle),
+        "counts": _bundle_counts(bundle),
         "issues": issues,
+    }
+
+
+def build_validation_summary(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    validation = build_template_validation(bundle)
+    return {
+        "ok": validation["ok"],
+        "validate_only": True,
+        "template_version": validation["template_version"],
+        "template_hash": validation["template_hash"],
+        "template_validation": validation,
+        "bundle_paths": dict(bundle.get("paths") or {}),
+        "counts": validation["counts"],
+        "scene": dict(bundle.get("config") or {}),
+        "issues": validation["issues"],
     }
 
 
@@ -206,18 +238,18 @@ def apply_scene_template(
 ) -> Dict[str, Any]:
     camera_response = _require_ok(_request(client, "get", f"/api/cameras/{camera_id}"), "get", f"/api/cameras/{camera_id}")
     camera = camera_response.json()
+    validation = build_template_validation(bundle)
 
     summary = {
         "ok": True,
         "camera_id": camera_id,
         "camera_name": str(camera.get("name", "") or ""),
         "dry_run": dry_run,
+        "template_version": validation["template_version"],
+        "template_hash": validation["template_hash"],
+        "template_validation": validation,
         "bundle_paths": dict(bundle.get("paths") or {}),
-        "counts": {
-            "indicators": len(bundle.get("indicators") or []),
-            "meters": len(bundle.get("meters") or []),
-            "switches": len(bundle.get("switches") or []),
-        },
+        "counts": validation["counts"],
         "applied": {
             "config": False,
             "indicators": 0,

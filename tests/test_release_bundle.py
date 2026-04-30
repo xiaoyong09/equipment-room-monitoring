@@ -82,6 +82,7 @@ def test_build_offline_release_bundle_creates_install_scaffold(tmp_path):
         "run_site_acceptance.ps1",
         "apply_camera_scene_template.py",
         "browser_smoke_camera_scene_template.py",
+        "run_pilot_scene_delivery.py",
         "restore_camera_scene_template_backup.py",
         "drill_camera_scene_template_roundtrip.py",
     ):
@@ -118,6 +119,7 @@ def test_build_offline_release_bundle_creates_install_scaffold(tmp_path):
     assert (bundle_root / "scripts" / "run_site_acceptance.ps1").exists()
     assert (bundle_root / "scripts" / "apply_camera_scene_template.py").exists()
     assert (bundle_root / "scripts" / "browser_smoke_camera_scene_template.py").exists()
+    assert (bundle_root / "scripts" / "run_pilot_scene_delivery.py").exists()
     assert (bundle_root / "scripts" / "restore_camera_scene_template_backup.py").exists()
     assert (bundle_root / "scripts" / "drill_camera_scene_template_roundtrip.py").exists()
     assert (bundle_root / "docs" / "pilot-camera-acceptance-runbook.md").exists()
@@ -231,6 +233,7 @@ def test_build_preinstalled_release_bundle_creates_runtime_scaffold(tmp_path):
         "run_site_acceptance.ps1",
         "apply_camera_scene_template.py",
         "browser_smoke_camera_scene_template.py",
+        "run_pilot_scene_delivery.py",
         "restore_camera_scene_template_backup.py",
         "drill_camera_scene_template_roundtrip.py",
     ):
@@ -273,6 +276,7 @@ def test_build_preinstalled_release_bundle_creates_runtime_scaffold(tmp_path):
     assert (runtime_root / "scripts" / "run_site_acceptance.ps1").exists()
     assert (runtime_root / "scripts" / "apply_camera_scene_template.py").exists()
     assert (runtime_root / "scripts" / "browser_smoke_camera_scene_template.py").exists()
+    assert (runtime_root / "scripts" / "run_pilot_scene_delivery.py").exists()
     assert (runtime_root / "scripts" / "restore_camera_scene_template_backup.py").exists()
     assert (runtime_root / "scripts" / "drill_camera_scene_template_roundtrip.py").exists()
     assert (runtime_root / "docs" / "pilot-camera-acceptance-runbook.md").exists()

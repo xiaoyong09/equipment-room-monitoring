@@ -53,6 +53,29 @@ python .\scripts\preflight_check.py
 
 如果首台试点相机已经在系统中创建完成，可以先用导入脚本把模板一次性下发，再在 UI 中微调：
 
+推荐优先使用总脚本，它会把模板 `--validate-only`、dry-run、正式下发、ROI 预览状态检查和浏览器冒烟串成一条链路，并把现场导入结果、浏览器复核结果、ROI 预览结果统一归档到 `.\logs\pilot-scene-delivery\`。输出中会包含 `template_version`、`template_hash` 和模板校验摘要，便于现场确认导入的是哪一版：
+
+```powershell
+python .\scripts\run_pilot_scene_delivery.py `
+  --base-url http://127.0.0.1:8000 `
+  --username admin `
+  --password <现场管理员密码> `
+  --camera-id <camera_id>
+```
+
+如果测试机暂未安装 Python Playwright，可以先跳过浏览器冒烟，完成模板导入与 ROI 预览状态归档：
+
+```powershell
+python .\scripts\run_pilot_scene_delivery.py `
+  --base-url http://127.0.0.1:8000 `
+  --username admin `
+  --password <现场管理员密码> `
+  --camera-id <camera_id> `
+  --skip-browser-smoke
+```
+
+下面的分步命令主要用于排障或复核。
+
 先做本地模板完整性检查，确认 JSON、ROI 数量和关键字段没有缺漏：
 
 ```powershell
@@ -113,7 +136,8 @@ python .\scripts\browser_smoke_camera_scene_template.py `
   --base-url http://127.0.0.1:8000 `
   --username admin `
   --password <现场管理员密码> `
-  --camera-id <camera_id>
+  --camera-id <camera_id> `
+  --output-report .\logs\pilot-scene-delivery\browser-smoke-manual
 ```
 
 如果要在测试环境从零演练“创建测试相机 -> 下发模板 -> 打开详情页”，可以使用：
@@ -124,8 +148,24 @@ python .\scripts\browser_smoke_camera_scene_template.py `
   --username admin `
   --password <现场管理员密码> `
   --create-camera `
-  --apply-template
+  --apply-template `
+  --output-report .\logs\pilot-scene-delivery\browser-smoke-created
 ```
+
+### 3.1 失败时如何回滚
+
+1. 找到总脚本输出里的 `steps.apply.backup.path`，或到本次归档目录的 `backups` 子目录取最新 `*-before-scene-template-*.json`。
+2. 先干跑恢复：
+
+```powershell
+python .\scripts\restore_camera_scene_template_backup.py `
+  --base-url http://127.0.0.1:8000 `
+  --backup-path <backup_json_path> `
+  --password <现场管理员密码> `
+  --dry-run
+```
+
+3. 确认 `camera_id` 无误后去掉 `--dry-run` 正式恢复；保留本次归档目录，不要覆盖，后续按其中的 `template-validation.json`、`template-dry-run.json`、`template-apply.json`、`roi-preview-status.json` 和浏览器报告定位问题。
 
 ## 4. 建模步骤
 

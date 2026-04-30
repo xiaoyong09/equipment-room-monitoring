@@ -11,6 +11,9 @@
 - 新增 A01 试点模板：场景配置、指示灯、仪表、蓝色指针仪表示例、开关。
 - 新增模板导入、恢复、往返演练和浏览器冒烟脚本。
 - `apply_camera_scene_template.py` 支持 `--validate-only`，可在不访问后端 API 的情况下检查本地模板完整性。
+- `run_pilot_scene_delivery.py` 将模板校验、dry-run、正式下发、浏览器冒烟和 ROI 预览状态检查串成总流程，并把结果统一归档。
+- 模板导入输出增加 `template_version`、`template_hash` 和模板校验摘要，现场可确认导入版本。
+- 浏览器冒烟脚本支持 `--output-report`，可生成 JSON 与 Markdown 复核报告。
 - 模板正式下发前会保留备份，支持使用备份快速恢复。
 
 ### 2. 结构化 ROI 识别能力
@@ -79,7 +82,8 @@
 python .\scripts\apply_camera_scene_template.py --camera-id smoke --validate-only
 python .\scripts\apply_camera_scene_template.py --camera-id smoke --meters-path .\docs\pilot-a01-meters-blue-pointer.example.json --validate-only
 python .\scripts\browser_smoke_camera_scene_template.py --help
-pytest tests\test_apply_camera_scene_template.py tests\test_browser_smoke_script.py tests\test_pilot_scene_templates.py tests\test_release_bundle.py tests\test_preinstalled_release_script.py -q
+python .\scripts\run_pilot_scene_delivery.py --help
+pytest tests\test_apply_camera_scene_template.py tests\test_browser_smoke_script.py tests\test_pilot_scene_delivery_script.py tests\test_pilot_scene_templates.py tests\test_release_bundle.py tests\test_preinstalled_release_script.py -q
 ```
 
 补充验证结果：

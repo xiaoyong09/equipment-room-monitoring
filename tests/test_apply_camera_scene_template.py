@@ -167,6 +167,10 @@ def test_apply_scene_template_updates_camera_payloads(client, tmp_path):
     summary = apply_scene_template(client, camera_id, bundle, dry_run=False, backup_dir=backup_dir)
 
     assert summary["camera_id"] == camera_id
+    assert summary["template_version"]
+    assert len(summary["template_hash"]) == 64
+    assert summary["template_validation"]["ok"] is True
+    assert summary["template_validation"]["issues"] == []
     assert summary["dry_run"] is False
     assert summary["applied"]["config"] is True
     assert summary["applied"]["indicators"] == 1
@@ -354,8 +358,24 @@ def test_validate_only_outputs_summary_without_http_client(tmp_path, monkeypatch
     assert exit_code == 0
     assert body["ok"] is True
     assert body["validate_only"] is True
+    assert body["template_version"]
+    assert len(body["template_hash"]) == 64
+    assert body["template_validation"]["ok"] is True
     assert body["counts"] == {"indicators": 1, "meters": 1, "switches": 1}
     assert body["issues"] == []
+
+
+def test_template_metadata_is_stable_for_same_bundle(tmp_path):
+    bundle_paths = _write_template_bundle(tmp_path)
+    first_bundle = load_template_bundle(**bundle_paths)
+    second_bundle = load_template_bundle(**bundle_paths)
+
+    first_summary = apply_script.build_validation_summary(first_bundle)
+    second_summary = apply_script.build_validation_summary(second_bundle)
+
+    assert first_summary["template_version"] == second_summary["template_version"]
+    assert first_summary["template_hash"] == second_summary["template_hash"]
+    assert first_summary["template_validation"]["counts"] == {"indicators": 1, "meters": 1, "switches": 1}
 
 
 def test_validate_template_bundle_rejects_meter_without_hsv_fields(tmp_path):

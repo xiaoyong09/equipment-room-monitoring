@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -51,12 +52,38 @@ def test_browser_smoke_parse_args_supports_create_and_apply_flow():
             "secret",
             "--create-camera",
             "--apply-template",
+            "--output-report",
+            "reports",
         ]
     )
 
     assert args.base_url == "http://127.0.0.1:8018"
     assert args.create_camera is True
     assert args.apply_template is True
+    assert args.output_report == "reports"
+
+
+def test_browser_smoke_writes_json_and_markdown_report(tmp_path):
+    module = _load_script_module()
+    report_dir = tmp_path / "browser-smoke"
+
+    paths = module.write_report(
+        {
+            "ok": True,
+            "camera_id": "cam-1",
+            "detail_url": "http://127.0.0.1:8000/cameras/cam-1",
+            "missing_hsv_labels": [],
+            "console_errors": [],
+        },
+        report_dir,
+    )
+
+    json_path = Path(paths["json"])
+    markdown_path = Path(paths["markdown"])
+    assert json_path.exists()
+    assert markdown_path.exists()
+    assert json.loads(json_path.read_text(encoding="utf-8"))["camera_id"] == "cam-1"
+    assert "浏览器冒烟报告" in markdown_path.read_text(encoding="utf-8")
 
 
 def test_browser_smoke_script_help_runs_from_project_root():

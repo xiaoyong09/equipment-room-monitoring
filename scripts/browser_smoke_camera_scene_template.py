@@ -55,6 +55,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--switches-path", default=str(DEFAULT_SWITCHES_PATH))
     parser.add_argument("--headless", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--timeout-ms", type=int, default=15000)
+    parser.add_argument("--output-report", default="", help="Write JSON and Markdown smoke reports to this file or directory.")
     return parser.parse_args(argv)
 
 
@@ -134,6 +135,60 @@ def run_browser_check(args: argparse.Namespace, camera_id: str) -> Dict[str, Any
     }
 
 
+def render_markdown_report(summary: Dict[str, Any]) -> str:
+    missing_labels = summary.get("missing_hsv_labels") or []
+    console_errors = summary.get("console_errors") or []
+    lines = [
+        "# 浏览器冒烟报告",
+        "",
+        f"- 状态: `{'通过' if summary.get('ok') else '失败'}`",
+        f"- 相机 ID: `{summary.get('camera_id', '')}`",
+        f"- 相机详情页: `{summary.get('detail_url', '')}`",
+        f"- 认证启用: `{summary.get('auth_enabled', False)}`",
+        "",
+        "## 检查项",
+        "",
+        f"- HSV 输入标签缺失数: `{len(missing_labels)}`",
+        f"- 浏览器控制台错误数: `{len(console_errors)}`",
+        "",
+        "## 缺失 HSV 标签",
+        "",
+    ]
+    if missing_labels:
+        lines.extend(f"- `{label}`" for label in missing_labels)
+    else:
+        lines.append("- 无")
+
+    lines.extend(["", "## 控制台错误", ""])
+    if console_errors:
+        lines.extend(f"- `{error}`" for error in console_errors)
+    else:
+        lines.append("- 无")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _resolve_report_paths(output_report: str | Path) -> tuple[Path, Path]:
+    target = Path(output_report).resolve()
+    if target.suffix.lower() == ".json":
+        return target, target.with_suffix(".md")
+    if target.suffix.lower() == ".md":
+        return target.with_suffix(".json"), target
+    return target / "browser-smoke-report.json", target / "browser-smoke-report.md"
+
+
+def write_report(summary: Dict[str, Any], output_report: str | Path) -> Dict[str, str]:
+    json_path, markdown_path = _resolve_report_paths(output_report)
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    markdown_path.parent.mkdir(parents=True, exist_ok=True)
+    json_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    markdown_path.write_text(render_markdown_report(summary), encoding="utf-8")
+    return {
+        "json": str(json_path),
+        "markdown": str(markdown_path),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
@@ -144,6 +199,8 @@ def main(argv: list[str] | None = None) -> int:
             **prepared,
             **browser_result,
         }
+        if args.output_report:
+            summary["report_paths"] = write_report(summary, args.output_report)
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 0 if summary["ok"] else 1
     except Exception as exc:

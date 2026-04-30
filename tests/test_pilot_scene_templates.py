@@ -36,5 +36,7 @@ def test_runbook_documents_template_validation_and_browser_smoke_flow():
     runbook = (PROJECT_ROOT / "docs" / "pilot-camera-acceptance-runbook.md").read_text(encoding="utf-8")
 
     assert "--validate-only" in runbook
+    assert "run_pilot_scene_delivery.py" in runbook
     assert "browser_smoke_camera_scene_template.py" in runbook
     assert "pilot-a01-meters-blue-pointer.example.json" in runbook
+    assert "失败时如何回滚" in runbook

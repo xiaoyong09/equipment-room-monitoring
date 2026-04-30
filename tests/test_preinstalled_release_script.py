@@ -41,6 +41,7 @@ def test_build_preinstalled_release_script_creates_archive_with_skip_dependency_
         "run_site_acceptance.ps1",
         "apply_camera_scene_template.py",
         "browser_smoke_camera_scene_template.py",
+        "run_pilot_scene_delivery.py",
         "restore_camera_scene_template_backup.py",
         "drill_camera_scene_template_roundtrip.py",
     ):
