@@ -4,11 +4,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$projectRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
+$projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $projectRoot
 
 if (Test-Path (Join-Path $projectRoot '.venv\Scripts\python.exe')) {
     $pythonExe = Join-Path $projectRoot '.venv\Scripts\python.exe'
+}
+elseif (Test-Path (Join-Path $projectRoot 'python-runtime\python.exe')) {
+    $pythonExe = Join-Path $projectRoot 'python-runtime\python.exe'
 }
 else {
     $pythonExe = (Get-Command python).Source
@@ -22,4 +25,5 @@ if (-not $SkipPreflight) {
 }
 
 $env:MONITOR_ALLOW_RELOAD = '0'
+$env:PYTHONNOUSERSITE = '1'
 & $pythonExe .\main.py

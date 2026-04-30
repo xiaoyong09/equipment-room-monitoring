@@ -34,6 +34,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="Optional frontend dist override.",
     )
+    parser.add_argument(
+        "--python-runtime-root",
+        default="",
+        help="Optional bundled Python runtime root override.",
+    )
     return parser
 
 
@@ -45,6 +50,7 @@ def main() -> int:
         output_root=args.output_root,
         config_path=args.config_path or None,
         frontend_dist=args.frontend_dist or None,
+        python_runtime_root=args.python_runtime_root or None,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0

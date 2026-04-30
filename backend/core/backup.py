@@ -73,6 +73,38 @@ def _allocate_backup_directory(target_root: Path, timestamp: str) -> Path:
     return candidate
 
 
+def _is_same_or_child_path(candidate: Path, parent: Path) -> bool:
+    try:
+        candidate.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+def _path_has_git_part(path: Path) -> bool:
+    return any(part.lower() == ".git" for part in path.parts)
+
+
+def _looks_like_source_checkout(path: Path) -> bool:
+    if not path.exists() or not path.is_dir():
+        return False
+    if (path / ".git").exists():
+        return True
+    source_markers = ["main.py", "backend", "frontend", "scripts", "tests"]
+    return all((path / marker).exists() for marker in source_markers)
+
+
+def _assert_safe_restore_root(backup_dir: Path, restore_root: Path) -> None:
+    if _path_has_git_part(restore_root):
+        raise ValueError(f"Unsafe restore root points inside Git metadata: {restore_root}")
+    if _looks_like_source_checkout(restore_root):
+        raise ValueError(f"Unsafe restore root looks like a source checkout: {restore_root}")
+    if _is_same_or_child_path(restore_root, backup_dir):
+        raise ValueError(f"Unsafe restore root is inside the backup directory: {restore_root}")
+    if _is_same_or_child_path(backup_dir, restore_root):
+        raise ValueError(f"Unsafe restore root contains the backup directory: {restore_root}")
+
+
 def create_runtime_backup(
     system_config: SystemConfig,
     config_path: str,
@@ -173,6 +205,7 @@ def restore_runtime_backup(
 ) -> Dict[str, object]:
     backup_dir = Path(backup_dir).resolve()
     restore_root = Path(restore_root).resolve()
+    _assert_safe_restore_root(backup_dir, restore_root)
     manifest_path = backup_dir / "manifest.json"
     if not manifest_path.exists():
         raise FileNotFoundError(f"Backup manifest is missing: {manifest_path}")

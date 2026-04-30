@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import json
 import os
 from datetime import UTC, datetime
@@ -209,6 +210,13 @@ def _is_directory_writable(directory: Path) -> bool:
         return False
 
 
+def detect_websocket_runtime_support() -> tuple[bool, str]:
+    for module_name in ("websockets", "wsproto"):
+        if importlib.util.find_spec(module_name) is not None:
+            return True, module_name
+    return False, ""
+
+
 def collect_delivery_readiness(
     system_config: Optional[SystemConfig],
     config_path: str,
@@ -216,6 +224,7 @@ def collect_delivery_readiness(
     runtime_config = system_config or SystemConfig()
     paths = resolve_runtime_paths(runtime_config, config_path)
     frontend_build_current, frontend_build_issue, frontend_build_details = validate_frontend_build_current(config_path)
+    websocket_runtime_supported, websocket_runtime_provider = detect_websocket_runtime_support()
 
     checks = {
         "config_path": str(paths["config_file"]),
@@ -239,6 +248,8 @@ def collect_delivery_readiness(
         "auth_enabled": bool(runtime_config.auth_enabled),
         "auth_password_hash_configured": bool(runtime_config.auth_password_hash and runtime_config.auth_password_hash != DEFAULT_PASSWORD_HASH),
         "session_secret_configured": bool(runtime_config.session_secret and runtime_config.session_secret != DEFAULT_SESSION_SECRET),
+        "websocket_runtime_supported": websocket_runtime_supported,
+        "websocket_runtime_provider": websocket_runtime_provider,
     }
     checks.update(frontend_build_details)
 
@@ -265,6 +276,8 @@ def collect_delivery_readiness(
         issues.append({"check": "auth_password_hash_configured", "message": "Auth password hash is not configured."})
     if checks["auth_enabled"] and not checks["session_secret_configured"]:
         issues.append({"check": "session_secret_configured", "message": "Session secret is not configured."})
+    if not checks["websocket_runtime_supported"]:
+        issues.append({"check": "websocket_runtime_supported", "message": "WebSocket runtime dependency is missing. Install websockets or wsproto."})
 
     return {
         "ready": len(issues) == 0,

@@ -18,6 +18,7 @@ DEFAULT_ALARM_NOTE_TEMPLATES = [
 DEFAULT_ALARM_SNAPSHOT_DIR = "./data/alarm_snapshots"
 DEFAULT_ALARM_DISPATCH_DUE_MINUTES = 30
 DEFAULT_ALARM_DISPATCH_PRIORITY = "warning"
+DEFAULT_WATER_ACCEPTANCE_REPORT_RETENTION_COUNT = 20
 
 
 def _parse_datetime(value: Any, fallback: datetime) -> datetime:
@@ -47,6 +48,16 @@ def _normalize_due_minutes(value: Any) -> int:
         return int(value)
     except (TypeError, ValueError):
         return DEFAULT_ALARM_DISPATCH_DUE_MINUTES
+
+
+def _normalize_non_negative_int(value: Any, default: int) -> int:
+    if value in (None, ""):
+        return default
+    try:
+        normalized = int(value)
+    except (TypeError, ValueError):
+        return default
+    return normalized if normalized >= 0 else default
 
 
 def _normalize_enabled(value: Any, default: bool = True) -> bool:
@@ -163,6 +174,7 @@ class SystemConfig:
     db_path: str = "./data/monitor.db"
 
     model_path: str = "./assets/models/yolov8n.pt"
+    fire_smoke_model_path: str = ""
     visual_model_name: str = ""
     visual_model_path: str = ""
     visual_model_labels: List[str] = field(default_factory=list)
@@ -196,6 +208,7 @@ class SystemConfig:
     operations_check_interval_seconds: int = 30
     diagnostics_retention_count: int = 20
     diagnostics_retention_days: int = 30
+    water_acceptance_report_retention_count: int = DEFAULT_WATER_ACCEPTANCE_REPORT_RETENTION_COUNT
     watchboard_page_size: int = 4
     watchboard_rotation_seconds: int = 8
     watchboard_priority_mode: str = "risk_first"
@@ -229,6 +242,7 @@ class SystemConfig:
             "debug": self.debug,
             "db_path": self.db_path,
             "model_path": self.model_path,
+            "fire_smoke_model_path": _normalize_text(self.fire_smoke_model_path),
             "visual_model_name": self.visual_model_name,
             "visual_model_path": self.visual_model_path,
             "visual_model_labels": list(self.visual_model_labels),
@@ -259,6 +273,10 @@ class SystemConfig:
             "operations_check_interval_seconds": self.operations_check_interval_seconds,
             "diagnostics_retention_count": self.diagnostics_retention_count,
             "diagnostics_retention_days": self.diagnostics_retention_days,
+            "water_acceptance_report_retention_count": _normalize_non_negative_int(
+                self.water_acceptance_report_retention_count,
+                DEFAULT_WATER_ACCEPTANCE_REPORT_RETENTION_COUNT,
+            ),
             "watchboard_page_size": self.watchboard_page_size,
             "watchboard_rotation_seconds": self.watchboard_rotation_seconds,
             "watchboard_priority_mode": self.watchboard_priority_mode,
@@ -298,6 +316,11 @@ class SystemConfig:
         normalized["alarm_dispatch_rules"] = normalize_alarm_dispatch_rules(normalized.get("alarm_dispatch_rules") or [])
         normalized["alarm_note_templates"] = [dict(item) for item in (normalized.get("alarm_note_templates") or DEFAULT_ALARM_NOTE_TEMPLATES)]
         normalized["visual_model_labels"] = list(normalized.get("visual_model_labels") or [])
+        normalized["fire_smoke_model_path"] = _normalize_text(normalized.get("fire_smoke_model_path"))
+        normalized["water_acceptance_report_retention_count"] = _normalize_non_negative_int(
+            normalized.get("water_acceptance_report_retention_count"),
+            DEFAULT_WATER_ACCEPTANCE_REPORT_RETENTION_COUNT,
+        )
         allowed_fields = set(cls.__dataclass_fields__.keys())
         filtered = {key: value for key, value in normalized.items() if key in allowed_fields}
         return cls(**filtered)
