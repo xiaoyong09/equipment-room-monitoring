@@ -98,16 +98,158 @@ def load_template_bundle(
     }
 
 
+def _add_issue(issues: list[Dict[str, str]], check: str, message_zh: str, message_en: str) -> None:
+    issues.append(
+        {
+            "check": check,
+            "message": f"{message_zh} / {message_en}",
+            "message_zh": message_zh,
+            "message_en": message_en,
+        }
+    )
+
+
 def _require_fields(item: Dict[str, Any], fields: tuple[str, ...], label: str, issues: list[Dict[str, str]]) -> None:
     item_id = str(item.get("id") or "<missing-id>")
     for field in fields:
         if field not in item:
-            issues.append(
-                {
-                    "check": f"{label}.{field}",
-                    "message": f"{label} '{item_id}' is missing required field '{field}'.",
-                }
+            _add_issue(
+                issues,
+                f"{label}.{field}",
+                f"{label} '{item_id}' 缺少必填字段 '{field}'。",
+                f"{label} '{item_id}' is missing required field '{field}'.",
             )
+
+
+def _validate_roi_dimensions(item: Dict[str, Any], label: str, issues: list[Dict[str, str]]) -> None:
+    item_id = str(item.get("id") or "<missing-id>")
+    for field in ("width", "height"):
+        try:
+            value = float(item.get(field))
+        except (TypeError, ValueError):
+            value = 0.0
+        if value <= 0:
+            _add_issue(
+                issues,
+                f"{label}.{field}",
+                f"{label} '{item_id}' 的 ROI 宽高必须大于 0。",
+                f"{label} '{item_id}' ROI width/height must be greater than 0.",
+            )
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _validate_hsv_array(
+    item: Dict[str, Any],
+    field: str,
+    label: str,
+    issues: list[Dict[str, str]],
+    allow_empty: bool = False,
+) -> None:
+    item_id = str(item.get("id") or "<missing-id>")
+    value = item.get(field)
+    if allow_empty and value == []:
+        return
+    if not isinstance(value, list) or len(value) != 3 or not all(_is_number(part) for part in value):
+        _add_issue(
+            issues,
+            f"{label}.{field}",
+            f"{label} '{item_id}' 的 {field} 必须是 3 个数字组成的 HSV 数组。",
+            f"{label} '{item_id}' {field} must be an HSV array with exactly 3 numeric values.",
+        )
+        return
+
+    h, s, v = value
+    if not 0 <= float(h) <= 179:
+        _add_issue(
+            issues,
+            f"{label}.{field}.h",
+            f"{label} '{item_id}' 的 {field} H 值必须在 0 到 179 之间。",
+            f"{label} '{item_id}' {field} HSV H must be between 0 and 179.",
+        )
+    if not 0 <= float(s) <= 255 or not 0 <= float(v) <= 255:
+        _add_issue(
+            issues,
+            f"{label}.{field}.sv",
+            f"{label} '{item_id}' 的 {field} S/V 值必须在 0 到 255 之间。",
+            f"{label} '{item_id}' {field} HSV S/V must be between 0 and 255.",
+        )
+
+
+def _validate_meter_hsv_pair(item: Dict[str, Any], issues: list[Dict[str, str]]) -> None:
+    item_id = str(item.get("id") or "<missing-id>")
+    lower = item.get("needle_hsv_lower")
+    upper = item.get("needle_hsv_upper")
+    if lower == [] and upper == []:
+        return
+    if lower == [] or upper == []:
+        _add_issue(
+            issues,
+            "meter.needle_hsv_pair",
+            f"meter '{item_id}' 的指针 HSV lower/upper 必须同时为空或同时填写。",
+            f"meter '{item_id}' needle HSV lower/upper must both be empty or both be filled.",
+        )
+        return
+    _validate_hsv_array(item, "needle_hsv_lower", "meter", issues)
+    _validate_hsv_array(item, "needle_hsv_upper", "meter", issues)
+
+
+def _validate_switch_states(item: Dict[str, Any], issues: list[Dict[str, str]]) -> None:
+    item_id = str(item.get("id") or "<missing-id>")
+    states = item.get("states")
+    if not isinstance(states, list) or len(states) < 2:
+        _add_issue(
+            issues,
+            "switch.states",
+            f"switch '{item_id}' 至少需要 2 个 states。",
+            f"switch '{item_id}' must define at least 2 states.",
+        )
+        return
+
+    seen_codes: set[str] = set()
+    for index, state in enumerate(states):
+        if not isinstance(state, dict):
+            _add_issue(
+                issues,
+                f"switch.states[{index}]",
+                f"switch '{item_id}' 的 states 第 {index + 1} 项必须是对象。",
+                f"switch '{item_id}' state #{index + 1} must be an object.",
+            )
+            continue
+        code = str(state.get("code") or "").strip()
+        if not code:
+            _add_issue(
+                issues,
+                f"switch.states[{index}].code",
+                f"switch '{item_id}' 的每个 state 都必须填写 code。",
+                f"switch '{item_id}' every state must define code.",
+            )
+        elif code in seen_codes:
+            _add_issue(
+                issues,
+                f"switch.states[{index}].code",
+                f"switch '{item_id}' 的 states code 不能重复：{code}。",
+                f"switch '{item_id}' switch states code must be unique: {code}.",
+            )
+        seen_codes.add(code)
+
+        angle = state.get("angle")
+        if not _is_number(angle) or not -360 <= float(angle) <= 360:
+            _add_issue(
+                issues,
+                f"switch.states[{index}].angle",
+                f"switch '{item_id}' 的 state angle 必须在 -360 到 360 之间。",
+                f"switch '{item_id}' switch state angle must be between -360 and 360.",
+            )
+
+
+def _format_validation_error(issues: list[Dict[str, str]]) -> str:
+    lines = ["模板校验失败 / Template validation failed:"]
+    for issue in issues:
+        lines.append(f"- {issue.get('message', '')}")
+    return "\n".join(lines)
 
 
 def validate_template_bundle(bundle: Dict[str, Any]) -> list[Dict[str, str]]:
@@ -115,22 +257,27 @@ def validate_template_bundle(bundle: Dict[str, Any]) -> list[Dict[str, str]]:
     config = dict(bundle.get("config") or {})
     for field in ("scene_name", "cabinet_name", "primary_task", "scene_notes"):
         if field not in config:
-            issues.append(
-                {
-                    "check": f"config.{field}",
-                    "message": f"config is missing recommended field '{field}'.",
-                }
+            _add_issue(
+                issues,
+                f"config.{field}",
+                f"config 缺少建议字段 '{field}'。",
+                f"config is missing recommended field '{field}'.",
             )
 
     common_roi_fields = ("id", "name", "x", "y", "width", "height", "enabled")
     for item in bundle.get("indicators") or []:
-        _require_fields(dict(item), common_roi_fields, "indicator", issues)
-        _require_fields(dict(item), ("hsv_lower", "hsv_upper", "normal_state"), "indicator", issues)
+        indicator = dict(item)
+        _require_fields(indicator, common_roi_fields, "indicator", issues)
+        _require_fields(indicator, ("hsv_lower", "hsv_upper", "normal_state"), "indicator", issues)
+        _validate_roi_dimensions(indicator, "indicator", issues)
+        _validate_hsv_array(indicator, "hsv_lower", "indicator", issues)
+        _validate_hsv_array(indicator, "hsv_upper", "indicator", issues)
 
     for item in bundle.get("meters") or []:
-        _require_fields(dict(item), common_roi_fields, "meter", issues)
+        meter = dict(item)
+        _require_fields(meter, common_roi_fields, "meter", issues)
         _require_fields(
-            dict(item),
+            meter,
             (
                 "meter_type",
                 "scale_min",
@@ -146,10 +293,15 @@ def validate_template_bundle(bundle: Dict[str, Any]) -> list[Dict[str, str]]:
             "meter",
             issues,
         )
+        _validate_roi_dimensions(meter, "meter", issues)
+        _validate_meter_hsv_pair(meter, issues)
 
     for item in bundle.get("switches") or []:
-        _require_fields(dict(item), common_roi_fields, "switch", issues)
-        _require_fields(dict(item), ("switch_type", "detect_mode", "states", "normal_state"), "switch", issues)
+        switch = dict(item)
+        _require_fields(switch, common_roi_fields, "switch", issues)
+        _require_fields(switch, ("switch_type", "detect_mode", "states", "normal_state"), "switch", issues)
+        _validate_roi_dimensions(switch, "switch", issues)
+        _validate_switch_states(switch, issues)
     return issues
 
 
@@ -236,9 +388,12 @@ def apply_scene_template(
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
     skip_backup: bool = False,
 ) -> Dict[str, Any]:
+    validation = build_template_validation(bundle)
+    if not validation["ok"]:
+        raise ValueError(_format_validation_error(validation["issues"]))
+
     camera_response = _require_ok(_request(client, "get", f"/api/cameras/{camera_id}"), "get", f"/api/cameras/{camera_id}")
     camera = camera_response.json()
-    validation = build_template_validation(bundle)
 
     summary = {
         "ok": True,

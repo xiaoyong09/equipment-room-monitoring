@@ -81,6 +81,8 @@ def _write_template_bundle(tmp_path: Path) -> dict[str, Path]:
                     "center_y": 300,
                     "angle_min": -120,
                     "angle_max": 120,
+                    "needle_hsv_lower": [],
+                    "needle_hsv_upper": [],
                     "normal_min": 20,
                     "normal_max": 70,
                     "warning_min": 10,

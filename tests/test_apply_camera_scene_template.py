@@ -391,6 +391,58 @@ def test_validate_template_bundle_rejects_meter_without_hsv_fields(tmp_path):
     assert any("needle_hsv_lower" in issue["message"] for issue in issues)
 
 
+def test_validate_template_bundle_rejects_invalid_roi_dimensions_hsv_and_switch_states(tmp_path):
+    bundle_paths = _write_template_bundle(tmp_path)
+    indicators = json.loads(bundle_paths["indicators_path"].read_text(encoding="utf-8"))
+    indicators[0]["width"] = 0
+    indicators[0]["hsv_lower"] = [180, 60, 60]
+    bundle_paths["indicators_path"].write_text(json.dumps(indicators), encoding="utf-8")
+
+    meters = json.loads(bundle_paths["meters_path"].read_text(encoding="utf-8"))
+    meters[0]["needle_hsv_upper"] = [130, 256, 255]
+    bundle_paths["meters_path"].write_text(json.dumps(meters), encoding="utf-8")
+
+    switches = json.loads(bundle_paths["switches_path"].read_text(encoding="utf-8"))
+    switches[0]["states"] = [
+        {"code": "auto", "label": "自动", "angle": 90},
+        {"code": "auto", "label": "重复自动", "angle": 361},
+    ]
+    bundle_paths["switches_path"].write_text(json.dumps(switches), encoding="utf-8")
+
+    bundle = load_template_bundle(**bundle_paths)
+
+    issues = validate_template_bundle(bundle)
+    messages = "\n".join(issue["message"] for issue in issues)
+
+    assert "ROI width/height must be greater than 0" in messages
+    assert "HSV H must be between 0 and 179" in messages
+    assert "HSV S/V must be between 0 and 255" in messages
+    assert "switch states code must be unique" in messages
+    assert "switch state angle must be between -360 and 360" in messages
+    assert all("message_zh" in issue and "message_en" in issue for issue in issues)
+
+
+def test_apply_scene_template_rejects_invalid_template_before_http_mutation(client, tmp_path):
+    created = client.post("/api/cameras", json={"name": "cam-invalid", "ip": "192.0.2.18"})
+    camera_id = created.json()["id"]
+    bundle_paths = _write_template_bundle(tmp_path)
+    indicators = json.loads(bundle_paths["indicators_path"].read_text(encoding="utf-8"))
+    indicators[0]["height"] = -1
+    bundle_paths["indicators_path"].write_text(json.dumps(indicators), encoding="utf-8")
+    bundle = load_template_bundle(**bundle_paths)
+
+    try:
+        apply_scene_template(client, camera_id, bundle, dry_run=False, backup_dir=tmp_path / "backups")
+    except ValueError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("invalid templates must be rejected before API mutation")
+
+    assert "模板校验失败" in message
+    assert "ROI width/height must be greater than 0" in message
+    assert not list((tmp_path / "backups").glob("*.json"))
+
+
 def test_restore_camera_from_backup_reverts_camera_payloads(client, tmp_path):
     created = client.post("/api/cameras", json={"name": "cam-restore", "ip": "192.0.2.15"})
     camera_id = created.json()["id"]

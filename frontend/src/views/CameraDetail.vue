@@ -700,7 +700,8 @@ import {
   getSeverityTagType,
   getSeverityText,
   shouldFetchCameraRuntime,
-  sortRoiResults
+  sortRoiResults,
+  validateCameraDetailRoiPayloads
 } from '@/utils/roiRealtime'
 import { getCameraSnapshotEmptyText } from '@/utils/watchboardStatusPoster'
 import {
@@ -1555,12 +1556,24 @@ async function saveRois() {
     return
   }
 
+  const payload = {
+    indicators: buildCameraDetailRoiPayload(indicatorRois.value, 'indicator'),
+    meters: buildCameraDetailRoiPayload(meterRois.value, 'meter'),
+    switches: buildCameraDetailRoiPayload(switchRois.value, 'switch'),
+    water_leak_rois: buildCameraDetailRoiPayload(waterLeakRois.value, 'water_leak')
+  }
+  const validation = validateCameraDetailRoiPayloads(payload)
+  if (!validation.ok) {
+    ElMessage.error(validation.message)
+    return
+  }
+
   try {
     await Promise.all([
-      cameraApi.updateIndicators(route.params.id, buildCameraDetailRoiPayload(indicatorRois.value, 'indicator')),
-      cameraApi.updateMeters(route.params.id, buildCameraDetailRoiPayload(meterRois.value, 'meter')),
-      cameraApi.updateSwitches(route.params.id, buildCameraDetailRoiPayload(switchRois.value, 'switch')),
-      cameraApi.updateWaterLeakRois(route.params.id, buildCameraDetailRoiPayload(waterLeakRois.value, 'water_leak'))
+      cameraApi.updateIndicators(route.params.id, payload.indicators),
+      cameraApi.updateMeters(route.params.id, payload.meters),
+      cameraApi.updateSwitches(route.params.id, payload.switches),
+      cameraApi.updateWaterLeakRois(route.params.id, payload.water_leak_rois)
     ])
     requestWaterAcceptanceRemediationCompletionCheck()
     ElMessage.success('ROI configuration saved.')
@@ -1621,12 +1634,21 @@ async function startPreview() {
     return
   }
 
+  const payload = {
+    indicators: buildCameraDetailRoiPayload(indicatorRois.value, 'indicator'),
+    meters: buildCameraDetailRoiPayload(meterRois.value, 'meter'),
+    switches: buildCameraDetailRoiPayload(switchRois.value, 'switch'),
+    water_leak_rois: buildCameraDetailRoiPayload(waterLeakRois.value, 'water_leak')
+  }
+  const validation = validateCameraDetailRoiPayloads(payload)
+  if (!validation.ok) {
+    ElMessage.error(validation.message)
+    return
+  }
+
   try {
     previewState.value = await cameraApi.startRoiPreview(route.params.id, {
-      indicators: buildCameraDetailRoiPayload(indicatorRois.value, 'indicator'),
-      meters: buildCameraDetailRoiPayload(meterRois.value, 'meter'),
-      switches: buildCameraDetailRoiPayload(switchRois.value, 'switch'),
-      water_leak_rois: buildCameraDetailRoiPayload(waterLeakRois.value, 'water_leak'),
+      ...payload,
       duration_seconds: previewDuration.value
     })
     ElMessage.success('ROI preview started.')

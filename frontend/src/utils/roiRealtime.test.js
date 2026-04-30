@@ -5,6 +5,7 @@ import {
   buildCameraDetailPollingPlan,
   buildCameraDetailRoiPayload,
   buildSceneConfigPatch,
+  validateCameraDetailRoiPayloads,
   shouldFetchCameraRuntime,
   MONITOR_REALTIME_EVENT,
   formatThresholdRange,
@@ -212,6 +213,75 @@ test('buildCameraDetailRoiPayload preserves meter needle hsv calibration fields'
 
   assert.deepEqual(payload[0].needle_hsv_lower, [100, 80, 80])
   assert.deepEqual(payload[0].needle_hsv_upper, [130, 255, 255])
+})
+
+test('validateCameraDetailRoiPayloads rejects invalid dimensions and hsv ranges', () => {
+  const result = validateCameraDetailRoiPayloads({
+    indicators: buildCameraDetailRoiPayload([
+      {
+        id: 'indicator-1',
+        name: '运行灯',
+        width: 0,
+        height: 10,
+        hsv_lower: [180, 60, 60],
+        hsv_upper: [95, 255, 255]
+      }
+    ], 'indicator'),
+    meters: buildCameraDetailRoiPayload([
+      {
+        id: 'meter-1',
+        name: 'A相电流表',
+        width: 30,
+        height: 40,
+        needle_hsv_lower: [100, 80, 80],
+        needle_hsv_upper: [130, 256, 255]
+      }
+    ], 'meter')
+  })
+
+  assert.equal(result.ok, false)
+  assert.match(result.message, /ROI width\/height must be greater than 0/)
+  assert.match(result.message, /HSV H must be between 0 and 179/)
+  assert.match(result.message, /HSV S\/V must be between 0 and 255/)
+})
+
+test('validateCameraDetailRoiPayloads rejects invalid switch state anchors', () => {
+  const result = validateCameraDetailRoiPayloads({
+    switches: buildCameraDetailRoiPayload([
+      {
+        id: 'switch-1',
+        name: '转换开关',
+        width: 20,
+        height: 20,
+        states_text: JSON.stringify([
+          { code: 'auto', label: '自动', angle: 90 },
+          { code: 'auto', label: '重复', angle: 361 }
+        ])
+      }
+    ], 'switch')
+  })
+
+  assert.equal(result.ok, false)
+  assert.match(result.message, /switch states code must be unique/)
+  assert.match(result.message, /switch state angle must be between -360 and 360/)
+})
+
+test('validateCameraDetailRoiPayloads accepts empty meter hsv arrays as default red pointer', () => {
+  const result = validateCameraDetailRoiPayloads({
+    meters: buildCameraDetailRoiPayload([
+      {
+        id: 'meter-1',
+        name: '红色指针表',
+        width: 30,
+        height: 40,
+        needle_hsv_lower: [],
+        needle_hsv_upper: []
+      }
+    ], 'meter')
+  })
+
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.issues, [])
 })
 
 test('water leak baseline helpers return captured and uncaptured labels', () => {

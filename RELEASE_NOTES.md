@@ -16,6 +16,7 @@
 - 浏览器冒烟脚本支持 `--output-report`，可生成 JSON 与 Markdown 复核报告。
 - 新增 `samples/field-roi/` 脱敏 ROI 样本规范和 `replay_roi_samples.py`，覆盖指示灯 on/off/blink、仪表低/中/高、开关 auto/manual、积水 dry/wet。
 - ROI 样本回放报告包含仪表绝对误差、满量程误差百分比和失败原因，适合现场 smoke 级复核。
+- 模板导入与相机详情页保存前增加 ROI 配置校验：HSV 数组范围、ROI 宽高、开关 states 数量、code 去重和 angle 范围，错误信息采用中文/英文双语提示。
 - 模板正式下发前会保留备份，支持使用备份快速恢复。
 
 ### 2. 结构化 ROI 识别能力

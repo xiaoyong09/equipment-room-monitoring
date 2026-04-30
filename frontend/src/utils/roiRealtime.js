@@ -181,6 +181,173 @@ function parseSwitchStates(source) {
   }
 }
 
+function buildRoiIssue(kind, roi, field, messageZh, messageEn) {
+  const name = roi?.name || roi?.id || field
+  return {
+    kind,
+    roi_id: roi?.id || '',
+    roi_name: name,
+    field,
+    message_zh: messageZh,
+    message_en: messageEn,
+    message: `${messageZh} / ${messageEn}`
+  }
+}
+
+function isNumeric(value) {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function validateRoiDimensions(kind, roi, issues) {
+  if (!isNumeric(Number(roi?.width)) || Number(roi?.width) <= 0 || !isNumeric(Number(roi?.height)) || Number(roi?.height) <= 0) {
+    issues.push(buildRoiIssue(
+      kind,
+      roi,
+      'width_height',
+      `${roi?.name || roi?.id || kind} 的 ROI 宽高必须大于 0。`,
+      `${roi?.name || roi?.id || kind} ROI width/height must be greater than 0.`
+    ))
+  }
+}
+
+function validateHsvArray(kind, roi, field, issues, { allowEmpty = false } = {}) {
+  const value = roi?.[field]
+  const name = roi?.name || roi?.id || kind
+  if (allowEmpty && Array.isArray(value) && value.length === 0) {
+    return
+  }
+  if (!Array.isArray(value) || value.length !== 3 || value.some(item => !isNumeric(Number(item)))) {
+    issues.push(buildRoiIssue(
+      kind,
+      roi,
+      field,
+      `${name} 的 ${field} 必须是 3 个数字组成的 HSV 数组。`,
+      `${name} ${field} must be an HSV array with exactly 3 numeric values.`
+    ))
+    return
+  }
+  const [h, s, v] = value.map(Number)
+  if (h < 0 || h > 179) {
+    issues.push(buildRoiIssue(
+      kind,
+      roi,
+      `${field}.h`,
+      `${name} 的 ${field} H 值必须在 0 到 179 之间。`,
+      `${name} ${field} HSV H must be between 0 and 179.`
+    ))
+  }
+  if (s < 0 || s > 255 || v < 0 || v > 255) {
+    issues.push(buildRoiIssue(
+      kind,
+      roi,
+      `${field}.sv`,
+      `${name} 的 ${field} S/V 值必须在 0 到 255 之间。`,
+      `${name} ${field} HSV S/V must be between 0 and 255.`
+    ))
+  }
+}
+
+function validateMeterHsvPair(roi, issues) {
+  const lower = roi?.needle_hsv_lower
+  const upper = roi?.needle_hsv_upper
+  if (Array.isArray(lower) && lower.length === 0 && Array.isArray(upper) && upper.length === 0) {
+    return
+  }
+  if ((Array.isArray(lower) && lower.length === 0) || (Array.isArray(upper) && upper.length === 0)) {
+    const name = roi?.name || roi?.id || 'meter'
+    issues.push(buildRoiIssue(
+      'meter',
+      roi,
+      'needle_hsv_pair',
+      `${name} 的指针 HSV lower/upper 必须同时为空或同时填写。`,
+      `${name} needle HSV lower/upper must both be empty or both be filled.`
+    ))
+    return
+  }
+  validateHsvArray('meter', roi, 'needle_hsv_lower', issues)
+  validateHsvArray('meter', roi, 'needle_hsv_upper', issues)
+}
+
+function validateSwitchStates(roi, issues) {
+  const states = Array.isArray(roi?.states) ? roi.states : []
+  const name = roi?.name || roi?.id || 'switch'
+  if (states.length < 2) {
+    issues.push(buildRoiIssue(
+      'switch',
+      roi,
+      'states',
+      `${name} 至少需要 2 个 states。`,
+      `${name} must define at least 2 states.`
+    ))
+    return
+  }
+  const seenCodes = new Set()
+  states.forEach((state, index) => {
+    const code = String(state?.code || '').trim()
+    if (!code) {
+      issues.push(buildRoiIssue(
+        'switch',
+        roi,
+        `states[${index}].code`,
+        `${name} 的每个 state 都必须填写 code。`,
+        `${name} every state must define code.`
+      ))
+    } else if (seenCodes.has(code)) {
+      issues.push(buildRoiIssue(
+        'switch',
+        roi,
+        `states[${index}].code`,
+        `${name} 的 states code 不能重复：${code}。`,
+        `${name} switch states code must be unique: ${code}.`
+      ))
+    }
+    seenCodes.add(code)
+
+    const angle = Number(state?.angle)
+    if (!Number.isFinite(angle) || angle < -360 || angle > 360) {
+      issues.push(buildRoiIssue(
+        'switch',
+        roi,
+        `states[${index}].angle`,
+        `${name} 的 state angle 必须在 -360 到 360 之间。`,
+        `${name} switch state angle must be between -360 and 360.`
+      ))
+    }
+  })
+}
+
+export function validateCameraDetailRoiPayloads({
+  indicators = [],
+  meters = [],
+  switches = [],
+  waterLeakRois = [],
+  water_leak_rois = []
+} = {}) {
+  const issues = []
+  indicators.forEach(roi => {
+    validateRoiDimensions('indicator', roi, issues)
+    validateHsvArray('indicator', roi, 'hsv_lower', issues)
+    validateHsvArray('indicator', roi, 'hsv_upper', issues)
+  })
+  meters.forEach(roi => {
+    validateRoiDimensions('meter', roi, issues)
+    validateMeterHsvPair(roi, issues)
+  })
+  switches.forEach(roi => {
+    validateRoiDimensions('switch', roi, issues)
+    validateSwitchStates(roi, issues)
+  })
+  ;[...waterLeakRois, ...water_leak_rois].forEach(roi => {
+    validateRoiDimensions('water_leak', roi, issues)
+  })
+
+  return {
+    ok: issues.length === 0,
+    issues,
+    message: issues.map(issue => issue.message).join('\n')
+  }
+}
+
 export function buildCameraDetailRoiPayload(items = [], kind = 'indicator') {
   return items.map((roi, index) => {
     const base = {
