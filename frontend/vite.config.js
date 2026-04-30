@@ -19,9 +19,15 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          'vendor-vue': ['vue', 'vue-router', 'pinia'],
-          'vendor-utils': ['axios', 'dayjs']
+        manualChunks(id) {
+          const normalizedId = id.replaceAll('\\', '/')
+          if (normalizedId.includes('/node_modules/vue/') || normalizedId.includes('/node_modules/vue-router/') || normalizedId.includes('/node_modules/pinia/')) {
+            return 'vendor-vue'
+          }
+          if (normalizedId.includes('/node_modules/axios/') || normalizedId.includes('/node_modules/dayjs/')) {
+            return 'vendor-utils'
+          }
+          return undefined
         }
       }
     }

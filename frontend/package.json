@@ -7,8 +7,8 @@
     "dev": "vite",
     "build": "vite build && python ../scripts/write_frontend_build_manifest.py --dist ./dist --source ./src",
     "preview": "vite preview",
-    "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs --ignore-path .gitignore",
-    "test:unit": "node --test src/utils/roiRealtime.test.js src/utils/watchboardStatusPoster.test.js src/utils/alarmDetail.test.js src/utils/alarmDispatchConfig.test.js"
+    "lint": "eslint .",
+    "test:unit": "node --test src/utils/roiRealtime.test.js src/utils/watchboardStatusPoster.test.js src/utils/alarmDetail.test.js src/utils/alarmDispatchConfig.test.js src/utils/waterLeakCommissioning.test.js src/utils/waterLeakAcceptanceReport.test.js src/utils/waterAcceptanceRouteQuery.test.js"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
@@ -21,11 +21,14 @@
     "vue-router": "^4.3.0"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^5.0.4",
-    "eslint": "^8.57.1",
-    "eslint-plugin-vue": "^9.25.0",
+    "@eslint/js": "^10.0.1",
+    "@vitejs/plugin-vue": "^6.0.6",
+    "eslint": "^10.2.1",
+    "eslint-plugin-vue": "^10.9.0",
+    "globals": "^17.5.0",
     "sass": "^1.71.1",
-    "vite": "^5.1.6"
+    "vite": "^8.0.10",
+    "vue-eslint-parser": "^10.4.0"
   },
   "overrides": {
     "lodash": "4.18.1",

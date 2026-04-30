@@ -37,10 +37,13 @@ data/
 logs/
 *.db
 .worktrees/
+.playwright-mcp/
 backups/
 config/system.json
 secrets/
 deploy/output/
+output/
+tmp/
 
 # Node
 node_modules/

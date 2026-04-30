@@ -467,7 +467,7 @@ async function loadGateways() {
     gateways.value = await gatewayApi.getAll()
     const protocolPayload = await gatewayApi.getProtocols()
     gatewayProtocols.value = protocolPayload.items || []
-  } catch (error) {
+  } catch {
     gateways.value = []
   }
 }
@@ -616,7 +616,7 @@ async function viewHistory(sensor) {
           .map(item => [item.timestamp, item.value])
       }]
     })
-  } catch (error) {
+  } catch {
     ElMessage.error('获取历史数据失败')
   }
 }

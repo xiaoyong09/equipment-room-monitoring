@@ -21,6 +21,9 @@
         <el-form-item label="模型路径">
           <el-input v-model="config.model_path" placeholder="./assets/models/yolov8n.pt" />
         </el-form-item>
+        <el-form-item label="火烟专项模型">
+          <el-input v-model="config.fire_smoke_model_path" placeholder="./assets/models/fire-smoke.pt" />
+        </el-form-item>
         <el-form-item label="使用 GPU">
           <el-switch v-model="config.use_gpu" />
         </el-form-item>
@@ -190,6 +193,9 @@
         </el-form-item>
         <el-form-item label="诊断保留天数">
           <el-input-number v-model="config.diagnostics_retention_days" :min="1" :max="365" />
+        </el-form-item>
+        <el-form-item label="Water Report Keep">
+          <el-input-number v-model="config.water_acceptance_report_retention_count" :min="0" :max="200" />
         </el-form-item>
 
         <el-divider content-position="left">值守大屏规则</el-divider>
@@ -376,6 +382,7 @@ const config = ref({
   debug: false,
   db_path: './data/monitor.db',
   model_path: './assets/models/yolov8n.pt',
+  fire_smoke_model_path: '',
   visual_model_name: '',
   visual_model_path: '',
   visual_model_labels: [],
@@ -405,6 +412,7 @@ const config = ref({
   operations_check_interval_seconds: 30,
   diagnostics_retention_count: 20,
   diagnostics_retention_days: 30,
+  water_acceptance_report_retention_count: 20,
   watchboard_page_size: 4,
   watchboard_rotation_seconds: 8,
   watchboard_priority_mode: 'risk_first',
@@ -457,7 +465,7 @@ async function loadConfig() {
     visualModelRegistry.value = visualModelsPayload || visualModelRegistry.value
     annotationProjects.value = annotationProjectsPayload || []
     await loadDiagnosticsHistory()
-  } catch (error) {
+  } catch {
     ElMessage.error('加载配置失败')
   } finally {
     loading.value = false
@@ -542,7 +550,7 @@ async function cleanupDiagnostics() {
     const result = await systemApi.cleanupDiagnostics()
     ElMessage.success(`已清理 ${result.deleted} 个诊断包，剩余 ${result.remaining} 个`)
     await loadConfig()
-  } catch (error) {
+  } catch {
     ElMessage.error('清理诊断包失败')
   }
 }
