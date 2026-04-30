@@ -110,12 +110,17 @@ export const alarmApi = {
 
 export const systemApi = {
   getHealth: () => api.get('/health'),
+  getReadiness: () => api.get('/health/ready'),
   getConfig: () => api.get('/config'),
   updateConfig: (data) => api.put('/config', data),
+  getStartupWizard: () => api.get('/system/startup-wizard'),
+  completeStartupWizard: (data) => api.post('/system/startup-wizard/complete', data),
   getVisualModels: () => api.get('/system/visual-models'),
   activateVisualModel: (modelName, stage) => api.post('/system/visual-models/activate', { model_name: modelName, stage }),
   rollbackVisualModel: () => api.post('/system/visual-models/rollback'),
   exportDiagnostics: () => api.post('/system/diagnostics/export'),
+  exportFieldDiagnostics: () => api.post('/system/diagnostics/field-package'),
+  getFieldDiagnosticsDownloadUrl: () => '/api/system/diagnostics/field-package/download',
   getDiagnosticsDownloadUrl: () => '/api/system/diagnostics/download',
   getDiagnosticsHistory: (params = {}) => api.get('/system/diagnostics/history', { params }),
   getDiagnosticsHistoryDownloadUrl: (name) => `/api/system/diagnostics/history/${encodeURIComponent(name)}`,

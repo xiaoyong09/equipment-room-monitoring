@@ -29,6 +29,10 @@
           <el-icon><Setting /></el-icon>
           <span>系统设置</span>
         </el-menu-item>
+        <el-menu-item index="/health">
+          <el-icon><CircleCheck /></el-icon>
+          <span>系统健康</span>
+        </el-menu-item>
         <el-menu-item index="/watchboard">
           <el-icon><Monitor /></el-icon>
           <span>值守大屏</span>

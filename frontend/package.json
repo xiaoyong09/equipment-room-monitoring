@@ -8,7 +8,7 @@
     "build": "vite build && python ../scripts/write_frontend_build_manifest.py --dist ./dist --source ./src",
     "preview": "vite preview",
     "lint": "eslint .",
-    "test:unit": "node --test src/utils/roiRealtime.test.js src/utils/watchboardStatusPoster.test.js src/utils/alarmDetail.test.js src/utils/alarmDispatchConfig.test.js src/utils/waterLeakCommissioning.test.js src/utils/waterLeakAcceptanceReport.test.js src/utils/waterAcceptanceRouteQuery.test.js src/utils/modelRegistry.test.js"
+    "test:unit": "node --test src/utils/roiRealtime.test.js src/utils/watchboardStatusPoster.test.js src/utils/alarmDetail.test.js src/utils/alarmDispatchConfig.test.js src/utils/waterLeakCommissioning.test.js src/utils/waterLeakAcceptanceReport.test.js src/utils/waterAcceptanceRouteQuery.test.js src/utils/modelRegistry.test.js src/utils/systemHealth.test.js"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",

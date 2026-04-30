@@ -44,6 +44,18 @@ const routes = [
     component: () => import('@/views/Settings.vue')
   },
   {
+    path: '/health',
+    name: 'SystemHealth',
+    meta: { title: '系统健康' },
+    component: () => import('@/views/SystemHealth.vue')
+  },
+  {
+    path: '/setup',
+    name: 'StartupWizard',
+    meta: { title: '首次启动向导', public: true },
+    component: () => import('@/views/StartupWizard.vue')
+  },
+  {
     path: '/watchboard',
     name: 'Watchboard',
     meta: { title: '值守大屏' },

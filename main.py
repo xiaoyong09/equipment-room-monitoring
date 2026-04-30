@@ -6,6 +6,7 @@ import os
 import sys
 from contextlib import asynccontextmanager
 from datetime import datetime
+import secrets
 from pathlib import Path
 from typing import List, Optional
 
@@ -35,6 +36,7 @@ from backend.core.deployment import (
 from backend.core.annotation_export import export_annotation_dataset
 from backend.core.diagnostics import (
     build_diagnostics_bundle,
+    build_field_diagnostics_bundle,
     delete_diagnostics_archive,
     get_cleanup_status,
     list_diagnostics_history,
@@ -42,13 +44,15 @@ from backend.core.diagnostics import (
     resolve_diagnostics_archive,
 )
 from backend.core.logging_config import configure_application_logging
-from backend.core.diagnostics import build_diagnostics_bundle
 from backend.core.security import (
+    DEFAULT_PASSWORD_HASH,
+    DEFAULT_SESSION_SECRET,
     SESSION_COOKIE_NAME,
     apply_security_headers,
     build_unauthorized_response,
     create_session_token,
     get_authenticated_username,
+    hash_password,
     is_protected_http_path,
     verify_password,
 )
@@ -551,6 +555,48 @@ async def update_config(config_data: dict):
     return config.to_dict()
 
 
+def _startup_wizard_status(runtime_config: SystemConfig) -> dict:
+    auth_password_ready = bool(runtime_config.auth_password_hash and runtime_config.auth_password_hash != DEFAULT_PASSWORD_HASH)
+    session_ready = bool(runtime_config.session_secret and runtime_config.session_secret != DEFAULT_SESSION_SECRET)
+    auth_ready = bool(runtime_config.auth_enabled and auth_password_ready and session_ready)
+    return {
+        "needs_setup": not auth_ready,
+        "auth_enabled": bool(runtime_config.auth_enabled),
+        "auth_password_configured": auth_password_ready,
+        "session_secret_configured": session_ready,
+        "trusted_hosts": list(runtime_config.trusted_hosts),
+        "cors_allowed_origins": list(runtime_config.cors_allowed_origins),
+        "readiness": collect_delivery_readiness(runtime_config, get_config_path()),
+    }
+
+
+@app.get("/api/system/startup-wizard")
+async def get_startup_wizard_status():
+    return _startup_wizard_status(get_runtime_config())
+
+
+@app.post("/api/system/startup-wizard/complete")
+async def complete_startup_wizard(payload: dict):
+    global config
+    runtime_config = get_runtime_config()
+    username = str(payload.get("username") or runtime_config.auth_username or "admin").strip()
+    password = str(payload.get("password") or "")
+    if not username:
+        raise HTTPException(status_code=400, detail="username is required")
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="password must contain at least 8 characters")
+
+    runtime_config.auth_enabled = True
+    runtime_config.auth_username = username
+    runtime_config.auth_password_hash = hash_password(password)
+    runtime_config.session_secret = secrets.token_urlsafe(32)
+    runtime_config.trusted_hosts = [str(item).strip() for item in list(payload.get("trusted_hosts") or []) if str(item).strip()]
+    runtime_config.cors_allowed_origins = [str(item).strip() for item in list(payload.get("cors_allowed_origins") or []) if str(item).strip()]
+    runtime_config.save(get_config_path())
+    config = runtime_config
+    return _startup_wizard_status(runtime_config)
+
+
 def get_diagnostics_output_root() -> Path:
     return Path(get_runtime_config().backup_path) / "diagnostics"
 
@@ -574,6 +620,31 @@ async def export_diagnostics_bundle(redaction: str = "standard"):
 @app.get("/api/system/diagnostics/download")
 async def download_diagnostics_bundle():
     result = await export_diagnostics_bundle()
+    archive_path = Path(result["archive_path"])
+    return FileResponse(
+        archive_path,
+        media_type="application/zip",
+        filename=archive_path.name,
+    )
+
+
+@app.post("/api/system/diagnostics/field-package")
+async def export_field_diagnostics_bundle():
+    if not db_service:
+        raise HTTPException(status_code=500, detail="服务未初始化")
+    return build_field_diagnostics_bundle(
+        system_config=get_runtime_config(),
+        config_path=get_config_path(),
+        output_root=get_diagnostics_output_root(),
+        health_snapshot=await health_check(),
+        operations_snapshot=operations_service.build_overview() if operations_service else {},
+        db=db_service,
+    )
+
+
+@app.get("/api/system/diagnostics/field-package/download")
+async def download_field_diagnostics_bundle():
+    result = await export_field_diagnostics_bundle()
     archive_path = Path(result["archive_path"])
     return FileResponse(
         archive_path,

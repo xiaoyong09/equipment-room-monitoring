@@ -166,6 +166,18 @@ def build_diagnostics_bundle(
 
     with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        archive.writestr(
+            "redaction-manifest.json",
+            json.dumps(
+                {
+                    "redaction": redaction,
+                    "redacted_fields": redacted_fields,
+                    "generated_at": manifest["created_at"],
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+        )
         archive.writestr("config/system.json", json.dumps(redacted_config, ensure_ascii=False, indent=2))
         archive.writestr("health.json", json.dumps(health_snapshot, ensure_ascii=False, indent=2))
         archive.writestr("operations.json", json.dumps(operations_snapshot, ensure_ascii=False, indent=2))
@@ -197,6 +209,26 @@ def build_diagnostics_bundle(
         "redaction": redaction,
         "redacted_fields": redacted_fields,
     }
+
+
+def build_field_diagnostics_bundle(
+    *,
+    system_config: SystemConfig,
+    config_path: str,
+    output_root,
+    health_snapshot: dict,
+    operations_snapshot: dict,
+    db,
+):
+    return build_diagnostics_bundle(
+        system_config=system_config,
+        config_path=config_path,
+        output_root=output_root,
+        health_snapshot=health_snapshot,
+        operations_snapshot=operations_snapshot,
+        db=db,
+        redaction="strict",
+    )
 
 
 def list_diagnostics_history(output_root) -> list[dict]:

@@ -111,6 +111,8 @@ def is_auth_exempt_http_path(path: str) -> bool:
         "/api/auth/login",
         "/api/auth/me",
         "/api/auth/logout",
+        "/api/system/startup-wizard",
+        "/api/system/startup-wizard/complete",
     }
 
 

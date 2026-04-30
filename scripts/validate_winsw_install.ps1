@@ -162,6 +162,8 @@ try {
         auth_checked = $authChecked
         protected_api_ok = $protectedApiOk
         winsw_exe = (Resolve-Path $WinSWExePath).Path
+        post_uninstall_checked = $false
+        service_removed = $false
     }
 }
 finally {
@@ -210,6 +212,12 @@ finally {
                 }
             }
         }
+    }
+
+    if ($result) {
+        $remainingService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        $result.post_uninstall_checked = $true
+        $result.service_removed = $null -eq $remainingService
     }
 }
 

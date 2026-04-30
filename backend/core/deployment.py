@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -217,6 +218,19 @@ def detect_websocket_runtime_support() -> tuple[bool, str]:
     return False, ""
 
 
+def collect_disk_space(path: Path, warning_threshold_gb: float) -> dict:
+    usage = shutil.disk_usage(path)
+    free_gb = usage.free / (1024 ** 3)
+    return {
+        "disk_total_bytes": int(usage.total),
+        "disk_used_bytes": int(usage.used),
+        "disk_free_bytes": int(usage.free),
+        "disk_free_gb": round(free_gb, 2),
+        "disk_free_warning_gb": float(warning_threshold_gb or 0),
+        "disk_free_ok": free_gb >= float(warning_threshold_gb or 0),
+    }
+
+
 def collect_delivery_readiness(
     system_config: Optional[SystemConfig],
     config_path: str,
@@ -225,6 +239,7 @@ def collect_delivery_readiness(
     paths = resolve_runtime_paths(runtime_config, config_path)
     frontend_build_current, frontend_build_issue, frontend_build_details = validate_frontend_build_current(config_path)
     websocket_runtime_supported, websocket_runtime_provider = detect_websocket_runtime_support()
+    disk_space = collect_disk_space(paths["deployment_root"], getattr(runtime_config, "disk_free_warning_gb", 5.0))
 
     checks = {
         "config_path": str(paths["config_file"]),
@@ -251,6 +266,7 @@ def collect_delivery_readiness(
         "websocket_runtime_supported": websocket_runtime_supported,
         "websocket_runtime_provider": websocket_runtime_provider,
     }
+    checks.update(disk_space)
     checks.update(frontend_build_details)
 
     issues: List[Dict[str, str]] = []
@@ -278,6 +294,8 @@ def collect_delivery_readiness(
         issues.append({"check": "session_secret_configured", "message": "Session secret is not configured."})
     if not checks["websocket_runtime_supported"]:
         issues.append({"check": "websocket_runtime_supported", "message": "WebSocket runtime dependency is missing. Install websockets or wsproto."})
+    if not checks["disk_free_ok"]:
+        issues.append({"check": "disk_free_ok", "message": "Free disk space is below warning threshold."})
 
     return {
         "ready": len(issues) == 0,

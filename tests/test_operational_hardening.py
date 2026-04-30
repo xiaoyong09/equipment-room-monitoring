@@ -345,3 +345,128 @@ def test_update_config_persists_to_active_runtime_config_path(tmp_path, monkeypa
     main.push_service = None
     main.config = None
     main.manager.active_connections.clear()
+
+
+def test_delivery_readiness_exposes_health_page_checks(tmp_path, monkeypatch):
+    model_path = tmp_path / "assets" / "models" / "model.pt"
+    frontend_dist = tmp_path / "frontend" / "dist"
+    model_path.parent.mkdir(parents=True)
+    frontend_dist.mkdir(parents=True)
+    model_path.write_bytes(b"model")
+    (frontend_dist / "index.html").write_text("<html>ready</html>", encoding="utf-8")
+
+    config_path = tmp_path / "config" / "system.json"
+    config_path.parent.mkdir(parents=True)
+    config = SystemConfig(
+        db_path=str(tmp_path / "data" / "monitor.db"),
+        model_path=str(model_path),
+        backup_path=str(tmp_path / "backups"),
+        use_gpu=False,
+        auth_enabled=True,
+        auth_username="admin",
+        auth_password_hash=hash_password("Monitor@123456"),
+        session_secret="health-page-session-secret",
+    )
+    config.save(str(config_path))
+    monkeypatch.setenv("MONITOR_FRONTEND_DIST", str(frontend_dist))
+    monkeypatch.setenv("MONITOR_FRONTEND_SOURCE", str(tmp_path / "missing-frontend-src"))
+
+    readiness = collect_delivery_readiness(config, str(config_path))
+    checks = readiness["checks"]
+
+    assert "model_exists" in checks
+    assert "frontend_build_current" in checks
+    assert "websocket_runtime_supported" in checks
+    assert "auth_enabled" in checks
+    assert "backup_path_writable" in checks
+    assert "disk_free_gb" in checks
+    assert "disk_free_bytes" in checks
+    assert checks["disk_free_bytes"] > 0
+
+
+def test_field_diagnostics_bundle_uses_strict_redaction(tmp_path):
+    from backend.core.diagnostics import build_field_diagnostics_bundle
+    from backend.services.database import DatabaseService
+    import zipfile
+
+    db_path = tmp_path / "data" / "monitor.db"
+    db_service = DatabaseService(str(db_path))
+    model_path = tmp_path / "assets" / "models" / "model.pt"
+    model_path.parent.mkdir(parents=True)
+    model_path.write_bytes(b"model")
+    config = SystemConfig(
+        db_path=str(db_path),
+        model_path=str(model_path),
+        backup_path=str(tmp_path / "backups"),
+        push_webhook="https://example.invalid/hook",
+        auth_enabled=True,
+        auth_username="admin",
+        auth_password_hash=hash_password("Monitor@123456"),
+        session_secret="diagnostics-session-secret",
+    )
+
+    result = build_field_diagnostics_bundle(
+        system_config=config,
+        config_path=str(tmp_path / "config" / "system.json"),
+        output_root=tmp_path / "diagnostics",
+        health_snapshot={"status": "healthy"},
+        operations_snapshot={"storage": {"free_gb": 100}},
+        db=db_service,
+    )
+
+    archive_path = Path(result["archive_path"])
+    assert archive_path.exists()
+    assert result["redaction"] == "strict"
+    with zipfile.ZipFile(archive_path) as archive:
+        names = set(archive.namelist())
+        assert "redaction-manifest.json" in names
+        config_payload = json.loads(archive.read("config/system.json").decode("utf-8"))
+        redaction_payload = json.loads(archive.read("redaction-manifest.json").decode("utf-8"))
+    assert config_payload["auth_password_hash"] == "***redacted***"
+    assert config_payload["auth_username"] == "***redacted***"
+    assert config_payload["db_path"] == "***redacted***"
+    assert "auth_password_hash" in redaction_payload["redacted_fields"]
+
+
+def test_startup_wizard_status_and_completion_updates_security(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    config_path = tmp_path / "config" / "system.json"
+    model_path = tmp_path / "assets" / "models" / "model.pt"
+    model_path.parent.mkdir(parents=True)
+    model_path.write_bytes(b"model")
+    config = SystemConfig(
+        db_path=str(tmp_path / "data" / "monitor.db"),
+        model_path=str(model_path),
+        auth_enabled=False,
+        session_secret="change-this-session-secret-before-delivery",
+    )
+    config.save(str(config_path))
+    monkeypatch.setenv("MONITOR_CONFIG_PATH", str(config_path))
+    monkeypatch.setattr(main, "config", config)
+
+    with TestClient(main.app) as client:
+        status = client.get("/api/system/startup-wizard")
+        assert status.status_code == 200
+        assert status.json()["needs_setup"] is True
+
+        completed = client.post(
+            "/api/system/startup-wizard/complete",
+            json={
+                "username": "operator",
+                "password": "Monitor@123456",
+                "trusted_hosts": ["127.0.0.1"],
+                "cors_allowed_origins": ["http://127.0.0.1:8000"],
+            },
+        )
+        assert completed.status_code == 200
+        assert completed.json()["needs_setup"] is False
+
+    persisted = SystemConfig.load(str(config_path))
+    assert persisted.auth_enabled is True
+    assert persisted.auth_username == "operator"
+    assert persisted.auth_password_hash
+    assert persisted.session_secret != "change-this-session-secret-before-delivery"
+    assert persisted.trusted_hosts == ["127.0.0.1"]
+    assert persisted.cors_allowed_origins == ["http://127.0.0.1:8000"]
+    main.config = None
