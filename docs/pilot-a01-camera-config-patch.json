@@ -1,0 +1,8 @@
+{
+  "config": {
+    "scene_name": "A01进线柜",
+    "cabinet_name": "1号低压进线柜",
+    "primary_task": "cabinet-status",
+    "scene_notes": "镜头覆盖运行绿灯、故障红灯、电流表、自动/手动转换开关。现场文字标注采用白底黑字标签，贴在 ROI 附近，不遮挡目标。仅开启本机位需要的 detect_types，减少误报。"
+  }
+}

@@ -1,0 +1,28 @@
+[
+  {
+    "id": "meter-line-current-blue-pointer",
+    "name": "A相电流表-蓝色指针样例",
+    "x": 318,
+    "y": 252,
+    "width": 172,
+    "height": 172,
+    "enabled": true,
+    "meter_type": "analog",
+    "scale_min": 0,
+    "scale_max": 100,
+    "threshold_min": 0,
+    "threshold_max": 80,
+    "unit": "A",
+    "center_x": 404,
+    "center_y": 338,
+    "angle_min": -120,
+    "angle_max": 120,
+    "needle_hsv_lower": [100, 80, 80],
+    "needle_hsv_upper": [130, 255, 255],
+    "normal_min": 20,
+    "normal_max": 70,
+    "warning_min": 10,
+    "warning_max": 80,
+    "display_precision": 1
+  }
+]

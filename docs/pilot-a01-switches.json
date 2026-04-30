@@ -1,0 +1,34 @@
+[
+  {
+    "id": "switch-mode",
+    "name": "自动/手动转换开关",
+    "x": 548,
+    "y": 244,
+    "width": 136,
+    "height": 136,
+    "enabled": true,
+    "switch_type": "selector",
+    "detect_mode": "angle",
+    "center_x": 616,
+    "center_y": 312,
+    "angle_min": -150,
+    "angle_max": 150,
+    "states": [
+      {
+        "code": "auto",
+        "label": "自动",
+        "angle": 90,
+        "text_anchor": "自动"
+      },
+      {
+        "code": "manual",
+        "label": "手动",
+        "angle": -90,
+        "text_anchor": "手动"
+      }
+    ],
+    "normal_state": "auto",
+    "alarm_severity": "warning",
+    "label_hint": "自动/手动"
+  }
+]
