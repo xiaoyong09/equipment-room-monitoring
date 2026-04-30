@@ -11,7 +11,11 @@ export const useOperationsStore = defineStore('operations', () => {
     cameras: [],
     sensors: [],
     gateways: [],
-    offline_risks: {}
+    offline_risks: {},
+    water_acceptance: {
+      summary: {},
+      rooms: []
+    }
   })
 
   async function fetchOverview() {

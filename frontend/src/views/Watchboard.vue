@@ -189,6 +189,7 @@ import { ElButton, ElEmpty, ElMessage, ElOption, ElSelect, ElTag } from 'element
 import { useAlarmStore } from '@/stores/alarm'
 import { cameraApi, systemApi } from '@/utils/api'
 import { useOperationsStore } from '@/stores/operations'
+import { createSingleFlightRunner } from '@/utils/roiRealtime'
 import { DEFAULT_WATCHBOARD_VIEW } from '@/utils/watchboardQuery'
 import {
   buildWatchboardFilterScopeHint,
@@ -373,7 +374,7 @@ let rotationTimer = null
 const sectionKeys = ['alarms', 'cameras', 'sensors']
 const activeSection = computed(() => sectionKeys[sectionRotationIndex.value % sectionKeys.length])
 
-async function refresh() {
+async function performRefresh() {
   await Promise.all([
     operationsStore.fetchOverview(),
     alarmStore.fetchAlarms({ limit: 20, offset: 0 }),
@@ -412,7 +413,7 @@ async function saveCurrentRule() {
   }
 }
 
-async function loadSnapshot() {
+async function performLoadSnapshot() {
   if (!currentSnapshotPage.value.length) {
     snapshotStateMap.value = {}
     return
@@ -425,13 +426,16 @@ async function loadSnapshot() {
       try {
         const snapshot = await cameraApi.getSnapshot(camera.id, { skipErrorLog: true })
         return [camera.id, snapshot || { available: false, image: null, reason: 'snapshot_unavailable' }]
-      } catch (error) {
+      } catch {
         return [camera.id, { available: false, image: null, reason: 'snapshot_unavailable' }]
       }
     })
   )
   snapshotStateMap.value = Object.fromEntries(pairs)
 }
+
+const loadSnapshot = createSingleFlightRunner(performLoadSnapshot)
+const refresh = createSingleFlightRunner(performRefresh)
 
 function formatTime(value) {
   if (!value) {
@@ -477,14 +481,16 @@ function startRotationTimer() {
   rotationTimer = window.setInterval(() => {
     sectionRotationIndex.value += 1
     snapshotRotationIndex.value = groupedPages.value.length ? (snapshotRotationIndex.value + 1) % groupedPages.value.length : 0
-    loadSnapshot()
+    loadSnapshot().catch(() => null)
   }, Math.max(3, Number(watchboardConfig.value.watchboard_rotation_seconds || 8)) * 1000)
 }
 
 onMounted(async () => {
   await loadWatchboardConfig()
   await refresh()
-  refreshTimer = window.setInterval(refresh, 15000)
+  refreshTimer = window.setInterval(() => {
+    refresh().catch(() => null)
+  }, 15000)
   startRotationTimer()
   document.addEventListener('fullscreenchange', syncFullscreenState)
 })

@@ -156,6 +156,12 @@ def test_render_markdown_report_includes_summary_sections():
                 "detail": "",
             }
         ],
+        "acceptance_targets": {
+            "fire_smoke_water": ["precision", "recall", "false_alarm_rate_per_8h", "first_alarm_latency_seconds"],
+            "indicator": ["state_classification_accuracy", "continuous_stability_runs"],
+            "meter": ["mean_absolute_error", "full_scale_error_percent"],
+            "switch": ["state_classification_accuracy", "confusion_matrix"],
+        },
     }
 
     markdown = render_markdown_report(report)
@@ -164,6 +170,39 @@ def test_render_markdown_report_includes_summary_sections():
     assert "http.health" in markdown
     assert "manual.voice_audible" in markdown
     assert "Overall Status" in markdown
+    assert "Recognition Acceptance Targets" in markdown
+    assert "false_alarm_rate_per_8h" in markdown
+    assert "confusion_matrix" in markdown
+
+
+def test_visual_acceptance_checklist_uses_task_specific_metrics():
+    content = (
+        Path(__file__).resolve().parents[1]
+        / "docs"
+        / "visual-recognition-acceptance-checklist.md"
+    ).read_text(encoding="utf-8")
+
+    assert "Fire / Smoke / Water" in content
+    assert "Indicator State" in content
+    assert "Meter Reading" in content
+    assert "Switch Position" in content
+    assert "precision" in content
+    assert "mean absolute error" in content
+    assert "confusion matrix" in content
+
+
+def test_site_acceptance_report_format_mentions_split_acceptance_metrics():
+    content = (
+        Path(__file__).resolve().parents[1]
+        / "docs"
+        / "site-acceptance-report-format.md"
+    ).read_text(encoding="utf-8")
+
+    assert "识别任务专项指标" in content
+    assert "火灾/烟雾/积水" in content
+    assert "指示灯状态" in content
+    assert "仪表读数" in content
+    assert "开关档位" in content
 
 
 def test_run_site_acceptance_includes_visual_model_evidence_when_configured(tmp_path, monkeypatch):

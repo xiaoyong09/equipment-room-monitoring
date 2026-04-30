@@ -8,7 +8,7 @@
           </div>
           <div class="stat-info">
             <div class="stat-value">{{ cameraCount }}</div>
-            <div class="stat-label">摄像头总数</div>
+            <div class="stat-label">Cameras</div>
           </div>
         </div>
       </el-col>
@@ -19,7 +19,7 @@
           </div>
           <div class="stat-info">
             <div class="stat-value">{{ sensorCount }}</div>
-            <div class="stat-label">传感器总数</div>
+            <div class="stat-label">Sensors</div>
           </div>
         </div>
       </el-col>
@@ -30,7 +30,7 @@
           </div>
           <div class="stat-info">
             <div class="stat-value">{{ pendingAlarmCount }}</div>
-            <div class="stat-label">待处理报警</div>
+            <div class="stat-label">Pending Alarms</div>
           </div>
         </div>
       </el-col>
@@ -41,7 +41,7 @@
           </div>
           <div class="stat-info">
             <div class="stat-value">{{ overview.service?.uptime_text || '-' }}</div>
-            <div class="stat-label">服务运行时长</div>
+            <div class="stat-label">Service Uptime</div>
           </div>
         </div>
       </el-col>
@@ -50,52 +50,54 @@
     <el-row :gutter="16" class="chart-row">
       <el-col :xs="24" :xl="14">
         <div class="chart-container">
-          <div class="chart-title">设备健康看板</div>
+          <div class="chart-title">System Health</div>
           <div class="health-grid">
             <div class="health-panel">
-              <div class="health-panel__label">最后一帧风险摄像头</div>
+              <div class="health-panel__label">Risk Cameras</div>
               <div class="health-panel__value">{{ riskyCameras.length }}</div>
-              <div class="health-panel__meta">最后成功分析时间与帧时间均纳入检查</div>
+              <div class="health-panel__meta">Frame and analysis timestamps are included in this check.</div>
             </div>
             <div class="health-panel">
-              <div class="health-panel__label">最后上报风险传感器</div>
+              <div class="health-panel__label">Risk Sensors</div>
               <div class="health-panel__value">{{ riskySensors.length }}</div>
-              <div class="health-panel__meta">依据传感器最后上报时间判定</div>
+              <div class="health-panel__meta">Based on each sensor's last reported value time.</div>
             </div>
             <div class="health-panel">
-              <div class="health-panel__label">网关风险</div>
+              <div class="health-panel__label">Risk Gateways</div>
               <div class="health-panel__value">{{ riskyGateways.length }}</div>
-              <div class="health-panel__meta">按 gateway_id 聚合最近活跃时间</div>
+              <div class="health-panel__meta">Grouped by gateway activity and downstream sensor health.</div>
             </div>
             <div class="health-panel">
-              <div class="health-panel__label">磁盘剩余</div>
+              <div class="health-panel__label">Disk Free</div>
               <div class="health-panel__value">{{ formatDisk(overview.storage?.free_gb) }}</div>
-              <div class="health-panel__meta">阈值 {{ overview.storage?.warning_threshold_gb ?? '-' }} GB</div>
+              <div class="health-panel__meta">Warning threshold {{ overview.storage?.warning_threshold_gb ?? '-' }} GB</div>
             </div>
           </div>
 
           <div class="health-table">
             <div class="health-table__section">
-              <div class="health-table__title">摄像头状态</div>
+              <div class="health-table__title">Camera Runtime</div>
               <div v-for="camera in overview.cameras?.slice(0, 6)" :key="camera.id" class="health-row">
                 <div>
                   <div class="health-row__name">{{ camera.name }}</div>
-                  <div class="health-row__meta">最后一帧 {{ formatTime(camera.last_frame_at) }} / 最后分析 {{ formatTime(camera.last_analyze_at) }}</div>
+                  <div class="health-row__meta">
+                    Last frame {{ formatTime(camera.last_frame_at) }} | Last analyze {{ formatTime(camera.last_analyze_at) }}
+                  </div>
                 </div>
                 <el-tag :type="camera.is_offline_risk ? 'danger' : 'success'">
-                  {{ camera.is_offline_risk ? '风险' : '正常' }}
+                  {{ camera.is_offline_risk ? 'Risk' : 'OK' }}
                 </el-tag>
               </div>
             </div>
             <div class="health-table__section">
-              <div class="health-table__title">传感器状态</div>
+              <div class="health-table__title">Sensor Runtime</div>
               <div v-for="sensor in overview.sensors?.slice(0, 6)" :key="sensor.id" class="health-row">
                 <div>
                   <div class="health-row__name">{{ sensor.name }}</div>
-                  <div class="health-row__meta">最后上报 {{ formatTime(sensor.last_value_time) }}</div>
+                  <div class="health-row__meta">Last report {{ formatTime(sensor.last_value_time) }}</div>
                 </div>
                 <el-tag :type="sensor.is_offline_risk ? 'warning' : 'success'">
-                  {{ sensor.is_offline_risk ? '风险' : '正常' }}
+                  {{ sensor.is_offline_risk ? 'Risk' : 'OK' }}
                 </el-tag>
               </div>
             </div>
@@ -105,11 +107,11 @@
 
       <el-col :xs="24" :xl="10">
         <div class="chart-container">
-          <div class="chart-title">报警类型统计</div>
+          <div class="chart-title">Alarm Types</div>
           <div ref="alarmTypeChart" style="height: 300px;"></div>
         </div>
         <div class="chart-container dashboard-gap">
-          <div class="chart-title">最近报警</div>
+          <div class="chart-title">Recent Alarms</div>
           <div class="recent-list">
             <div v-for="alarm in recentAlarms" :key="alarm.id" class="recent-item">
               <div>
@@ -118,7 +120,51 @@
               </div>
               <el-tag :type="getStatusTag(alarm.status)">{{ getStatusText(alarm.status) }}</el-tag>
             </div>
-            <el-empty v-if="recentAlarms.length === 0" description="暂无报警记录" />
+            <el-empty v-if="recentAlarms.length === 0" description="No recent alarms" />
+          </div>
+        </div>
+        <div class="chart-container dashboard-gap">
+          <div class="chart-title">Water Acceptance</div>
+          <div class="acceptance-room-summary">
+            <div class="acceptance-room-summary__stats">
+              <el-tag type="info">Rooms {{ waterAcceptanceSummary.room_count || 0 }}</el-tag>
+              <el-tag type="warning">Baseline Pending {{ waterAcceptanceSummary.baseline_pending_count || 0 }}</el-tag>
+              <el-tag type="danger">Report Missing {{ waterAcceptanceSummary.report_missing_count || 0 }}</el-tag>
+              <el-tag type="warning">Refresh Needed {{ waterAcceptanceSummary.report_stale_count || 0 }}</el-tag>
+              <el-tag type="success">Pass {{ waterAcceptanceSummary.pass_count || 0 }}</el-tag>
+            </div>
+            <div v-for="room in waterAcceptanceRooms.slice(0, 6)" :key="room.room_name" class="acceptance-room-summary__row">
+              <div>
+                <div class="acceptance-room-summary__name">{{ room.room_name }}</div>
+                <div class="acceptance-room-summary__meta">
+                  ROI {{ room.ready_roi_count }}/{{ room.enabled_roi_count }} | report {{ room.report_status }} | {{ getReportFreshnessText(room.report_freshness) }}
+                </div>
+                <div class="acceptance-room-summary__actions">
+                  <el-button link type="primary" @click="openWaterAcceptanceRoom(room.room_name, 'summary')">Summary</el-button>
+                  <el-button link @click="openWaterAcceptanceRoom(room.room_name, 'history')">Reports</el-button>
+                  <el-button link @click="openWaterAcceptanceRoom(room.room_name)">Cameras</el-button>
+                  <el-button
+                    v-if="room.remediation_target?.camera_id"
+                    link
+                    type="danger"
+                    @click="openWaterAcceptanceRemediation(room.remediation_target)"
+                  >
+                    Fix Next
+                  </el-button>
+                </div>
+                <div v-if="room.remediation_target" class="acceptance-room-summary__hint">
+                  Next: {{ room.remediation_target.camera_name }}<span v-if="room.remediation_target.roi_name"> / {{ room.remediation_target.roi_name }}</span>
+                  <span> / {{ room.remediation_target.issue_label }}</span>
+                </div>
+              </div>
+              <div class="acceptance-room-summary__aside">
+                <el-tag :type="getAcceptanceStateTag(room.acceptance_state)">{{ room.acceptance_state }}</el-tag>
+                <el-tag v-if="room.report_needs_refresh" :type="getReportFreshnessTag(room.report_freshness)">
+                  {{ getReportFreshnessText(room.report_freshness) }}
+                </el-tag>
+              </div>
+            </div>
+            <el-empty v-if="waterAcceptanceRooms.length === 0" description="No water-risk rooms" />
           </div>
         </div>
       </el-col>
@@ -128,13 +174,20 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { ElCol, ElEmpty, ElIcon, ElRow, ElTag } from 'element-plus'
+import { useRouter } from 'vue-router'
+import { ElButton, ElCol, ElEmpty, ElIcon, ElRow, ElTag } from 'element-plus'
 import { useAlarmStore } from '@/stores/alarm'
 import { useOperationsStore } from '@/stores/operations'
 import { echarts } from '@/utils/echarts'
+import { createSingleFlightRunner } from '@/utils/roiRealtime'
+import {
+  buildWaterAcceptanceRemediationRoute,
+  buildWaterAcceptanceRouteQuery
+} from '@/utils/waterAcceptanceRouteQuery'
 
 const operationsStore = useOperationsStore()
 const alarmStore = useAlarmStore()
+const router = useRouter()
 
 const alarmTypeChart = ref(null)
 let alarmChart = null
@@ -148,6 +201,8 @@ const recentAlarms = computed(() => alarmStore.alarms.slice(0, 6))
 const riskyCameras = computed(() => (overview.value.cameras || []).filter(item => item.is_offline_risk))
 const riskySensors = computed(() => (overview.value.sensors || []).filter(item => item.is_offline_risk))
 const riskyGateways = computed(() => (overview.value.gateways || []).filter(item => item.is_offline_risk))
+const waterAcceptanceSummary = computed(() => overview.value.water_acceptance?.summary || {})
+const waterAcceptanceRooms = computed(() => overview.value.water_acceptance?.rooms || [])
 
 function initChart() {
   if (!alarmTypeChart.value) {
@@ -182,19 +237,19 @@ function formatTime(value) {
 
 function getAlarmTypeText(type) {
   const map = {
-    fire: '火情',
-    smoke: '烟雾',
-    water_leak: '漏水',
-    intrusion: '入侵',
-    temp_high: '温度过高',
-    temp_low: '温度过低',
-    humidity_high: '湿度过高',
-    humidity_low: '湿度过低',
-    camera_offline: '摄像头离线',
-    sensor_offline: '传感器离线',
-    gateway_offline: '网关离线',
-    disk_low: '磁盘不足',
-    service_anomaly: '服务异常'
+    fire: 'Fire',
+    smoke: 'Smoke',
+    water_leak: 'Water Leak',
+    intrusion: 'Intrusion',
+    temp_high: 'High Temp',
+    temp_low: 'Low Temp',
+    humidity_high: 'High Humidity',
+    humidity_low: 'Low Humidity',
+    camera_offline: 'Camera Offline',
+    sensor_offline: 'Sensor Offline',
+    gateway_offline: 'Gateway Offline',
+    disk_low: 'Low Disk',
+    service_anomaly: 'Service Anomaly'
   }
   return map[type] || type
 }
@@ -205,15 +260,63 @@ function getStatusTag(status) {
 }
 
 function getStatusText(status) {
-  const map = { pending: '待处理', handling: '处理中', resolved: '已解决', closed: '已关闭', ignored: '已忽略' }
+  const map = { pending: 'Pending', handling: 'Handling', resolved: 'Resolved', closed: 'Closed', ignored: 'Ignored' }
   return map[status] || status
+}
+
+function getAcceptanceStateTag(status) {
+  const map = {
+    pass: 'success',
+    manual_pending: 'warning',
+    baseline_pending: 'warning',
+    report_missing: 'danger',
+    fail: 'danger'
+  }
+  return map[status] || 'info'
+}
+
+function getReportFreshnessTag(freshness) {
+  const map = {
+    fresh: 'success',
+    stale: 'warning',
+    missing: 'info',
+    unknown: 'info'
+  }
+  return map[freshness] || 'info'
+}
+
+function getReportFreshnessText(freshness) {
+  const map = {
+    fresh: 'Report Fresh',
+    stale: 'Report Needs Refresh',
+    missing: 'No Saved Report',
+    unknown: 'Freshness Unknown'
+  }
+  return map[freshness] || 'Freshness Unknown'
+}
+
+function openWaterAcceptanceRoom(roomName, waterView = '') {
+  if (!roomName) {
+    return
+  }
+  router.push({
+    path: '/cameras',
+    query: buildWaterAcceptanceRouteQuery({
+      room: roomName,
+      waterView
+    })
+  })
+}
+
+function openWaterAcceptanceRemediation(target) {
+  router.push(buildWaterAcceptanceRemediationRoute(target))
 }
 
 function handleResize() {
   alarmChart?.resize()
 }
 
-async function refresh() {
+async function performRefresh() {
   await Promise.all([
     operationsStore.fetchOverview(),
     alarmStore.fetchAlarms({ limit: 20, offset: 0 }),
@@ -223,9 +326,13 @@ async function refresh() {
   initChart()
 }
 
+const refresh = createSingleFlightRunner(performRefresh)
+
 onMounted(async () => {
   await refresh()
-  refreshTimer = window.setInterval(refresh, 15000)
+  refreshTimer = window.setInterval(() => {
+    refresh().catch(() => null)
+  }, 15000)
   window.addEventListener('resize', handleResize)
 })
 
@@ -248,6 +355,59 @@ onUnmounted(() => {
 
 .dashboard-gap {
   margin-top: 16px;
+}
+
+.acceptance-room-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.acceptance-room-summary__stats {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.acceptance-room-summary__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 10px 0;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.acceptance-room-summary__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.acceptance-room-summary__meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.acceptance-room-summary__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.acceptance-room-summary__hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.acceptance-room-summary__aside {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .health-grid {

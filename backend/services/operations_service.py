@@ -248,12 +248,223 @@ class OperationsService:
 
         return list(entries_by_id.values())
 
+    @staticmethod
+    def _iter_water_acceptance_remediation_candidates(room_name: str, commissioning: Dict) -> List[Dict]:
+        candidates: List[Dict] = []
+        for item in commissioning.get("items", []):
+            if str(item.get("status", "") or "").strip() != "success":
+                continue
+
+            camera_id = str(item.get("camera_id", "") or "").strip()
+            camera_name = str(item.get("camera_name", "") or "").strip()
+            if not camera_id:
+                continue
+
+            enabled_rois = [roi for roi in item.get("rois", []) if bool(roi.get("enabled", True))]
+            if not enabled_rois:
+                candidates.append(
+                    {
+                        "priority": 30,
+                        "camera_id": camera_id,
+                        "camera_name": camera_name,
+                        "roi_id": "",
+                        "roi_name": "",
+                        "roi_type": "water_leak",
+                        "issue_code": "no_roi",
+                        "issue_label": "No water ROI configured",
+                        "room_name": room_name,
+                    }
+                )
+                continue
+
+            for roi in enabled_rois:
+                baseline_status = str(roi.get("baseline_status", "") or "").strip()
+                if baseline_status == "file_missing":
+                    candidates.append(
+                        {
+                            "priority": 10,
+                            "camera_id": camera_id,
+                            "camera_name": camera_name,
+                            "roi_id": str(roi.get("roi_id", "") or "").strip(),
+                            "roi_name": str(roi.get("roi_name", "") or "").strip(),
+                            "roi_type": "water_leak",
+                            "issue_code": "baseline_file_missing",
+                            "issue_label": "Baseline file missing",
+                            "room_name": room_name,
+                        }
+                    )
+                elif baseline_status == "missing":
+                    candidates.append(
+                        {
+                            "priority": 20,
+                            "camera_id": camera_id,
+                            "camera_name": camera_name,
+                            "roi_id": str(roi.get("roi_id", "") or "").strip(),
+                            "roi_name": str(roi.get("roi_name", "") or "").strip(),
+                            "roi_type": "water_leak",
+                            "issue_code": "baseline_missing",
+                            "issue_label": "Baseline missing",
+                            "room_name": room_name,
+                        }
+                    )
+
+        return sorted(
+            candidates,
+            key=lambda item: (
+                int(item.get("priority", 999)),
+                str(item.get("camera_name", "") or ""),
+                str(item.get("roi_name", "") or ""),
+                str(item.get("camera_id", "") or ""),
+            ),
+        )
+
+    @staticmethod
+    def _build_water_acceptance_remediation_target(candidates: List[Dict]) -> Optional[Dict]:
+        if not candidates:
+            return None
+        target = dict(candidates[0])
+        target.pop("priority", None)
+        return target
+
+    @classmethod
+    def _build_water_acceptance_remediation_targets(cls, candidates: List[Dict]) -> List[Dict]:
+        targets: List[Dict] = []
+        for candidate in candidates:
+            target = cls._build_water_acceptance_remediation_target([candidate])
+            if target:
+                targets.append(target)
+        return targets
+
+    def _build_water_acceptance_overview(self) -> Dict:
+        water_rooms: Dict[str, List[str]] = {}
+        for camera in self.camera_service.get_all_cameras(room=None):
+            detect_types = list(getattr(getattr(camera, "config", None), "detect_types", []) or [])
+            if "water_leak" not in detect_types:
+                continue
+            room_name = str(getattr(camera, "room", "") or "").strip() or "Unassigned"
+            water_rooms.setdefault(room_name, []).append(camera.id)
+
+        report_items = list((self.camera_service.list_water_leak_acceptance_reports() or {}).get("items") or [])
+        latest_reports_by_room: Dict[str, Dict] = {}
+        for item in report_items:
+            room_name = str(item.get("room_name", "") or "").strip()
+            if not room_name or room_name in latest_reports_by_room:
+                continue
+            latest_reports_by_room[room_name] = dict(item)
+
+        rooms = []
+        summary = {
+            "room_count": 0,
+            "baseline_ready_count": 0,
+            "baseline_pending_count": 0,
+            "report_missing_count": 0,
+            "report_stale_count": 0,
+            "pass_count": 0,
+            "manual_pending_count": 0,
+            "fail_count": 0,
+        }
+
+        for room_name in sorted(water_rooms.keys()):
+            camera_ids = water_rooms[room_name]
+            commissioning = self.camera_service.build_water_leak_commissioning_summary(camera_ids)
+            remediation_candidates = self._iter_water_acceptance_remediation_candidates(room_name, commissioning)
+            remediation_targets = self._build_water_acceptance_remediation_targets(remediation_candidates)
+            enabled_roi_count = 0
+            ready_roi_count = 0
+            pending_roi_count = 0
+            file_missing_count = 0
+            for item in commissioning.get("items", []):
+                if item.get("status") != "success":
+                    continue
+                for roi in item.get("rois", []):
+                    if not bool(roi.get("enabled", True)):
+                        continue
+                    enabled_roi_count += 1
+                    baseline_status = str(roi.get("baseline_status", "") or "").strip()
+                    if baseline_status == "captured":
+                        ready_roi_count += 1
+                    elif baseline_status == "file_missing":
+                        file_missing_count += 1
+                        pending_roi_count += 1
+                    else:
+                        pending_roi_count += 1
+
+            baseline_ready = enabled_roi_count > 0 and pending_roi_count == 0 and file_missing_count == 0
+            latest_report = latest_reports_by_room.get(room_name)
+            report_status = str((latest_report or {}).get("overall_status", "") or "").strip() or "report_missing"
+            report_freshness = str((latest_report or {}).get("report_freshness", "") or "").strip()
+            report_needs_refresh = bool((latest_report or {}).get("report_needs_refresh"))
+            if latest_report is None:
+                report_status = "report_missing"
+                report_freshness = "missing"
+                report_needs_refresh = False
+            elif not report_freshness:
+                report_freshness = "unknown"
+
+            if report_status == "fail":
+                acceptance_state = "fail"
+            elif not baseline_ready:
+                acceptance_state = "baseline_pending"
+            elif report_status == "report_missing":
+                acceptance_state = "report_missing"
+            elif report_status == "manual_pending":
+                acceptance_state = "manual_pending"
+            elif report_status == "pass":
+                acceptance_state = "pass"
+            else:
+                acceptance_state = report_status
+
+            summary["room_count"] += 1
+            if baseline_ready:
+                summary["baseline_ready_count"] += 1
+            else:
+                summary["baseline_pending_count"] += 1
+            if report_status == "report_missing":
+                summary["report_missing_count"] += 1
+            elif report_status == "pass":
+                summary["pass_count"] += 1
+            elif report_status == "manual_pending":
+                summary["manual_pending_count"] += 1
+            elif report_status == "fail":
+                summary["fail_count"] += 1
+            if report_needs_refresh:
+                summary["report_stale_count"] += 1
+
+            rooms.append(
+                {
+                    "room_name": room_name,
+                    "camera_count": len(camera_ids),
+                    "enabled_roi_count": enabled_roi_count,
+                    "ready_roi_count": ready_roi_count,
+                    "pending_roi_count": pending_roi_count,
+                    "file_missing_count": file_missing_count,
+                    "baseline_ready": baseline_ready,
+                    "report_status": report_status,
+                    "acceptance_state": acceptance_state,
+                    "latest_report_id": latest_report.get("report_id") if latest_report else "",
+                    "latest_report_name": latest_report.get("report_name") if latest_report else "",
+                    "latest_checked_at": latest_report.get("checked_at") if latest_report else "",
+                    "latest_saved_at": latest_report.get("saved_at") if latest_report else "",
+                    "latest_room_activity_at": latest_report.get("latest_room_activity_at") if latest_report else "",
+                    "report_freshness": report_freshness,
+                    "report_needs_refresh": report_needs_refresh,
+                    "remediation_target": remediation_targets[0] if remediation_targets else None,
+                    "remediation_targets": remediation_targets,
+                }
+            )
+
+        return {
+            "summary": summary,
+            "rooms": rooms,
+        }
+
     def build_overview(self) -> Dict:
         service = self._build_service_overview()
         storage = self._build_storage_overview()
         cameras = self._build_camera_entries()
         sensors = self._build_sensor_entries()
         gateways = self._build_gateway_entries(sensors)
+        water_acceptance = self._build_water_acceptance_overview()
         offline_risks = {
             "camera_count": sum(1 for item in cameras if item["is_offline_risk"]),
             "sensor_count": sum(1 for item in sensors if item["is_offline_risk"]),
@@ -266,6 +477,7 @@ class OperationsService:
             "sensors": sensors,
             "gateways": gateways,
             "offline_risks": offline_risks,
+            "water_acceptance": water_acceptance,
         }
 
     def run_checks(self) -> int:

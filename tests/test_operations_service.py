@@ -3,7 +3,7 @@ from pathlib import Path
 
 import main
 from backend.models.alarm import AlarmType
-from backend.models.camera import Camera, CameraStatus
+from backend.models.camera import Camera, CameraROI, CameraStatus
 from backend.models.config import SystemConfig
 from backend.models.sensor import SensorStatus, SensorType
 from backend.services.alarm_service import AlarmService
@@ -182,6 +182,273 @@ def test_operations_overview_endpoint_returns_payload(client):
     assert "storage" in body
     assert "cameras" in body
     assert "sensors" in body
+
+
+def test_water_acceptance_overview_prefers_file_missing_baseline_for_remediation_target(tmp_path):
+    db_path = tmp_path / "monitor.db"
+    model_path = tmp_path / "model.pt"
+    model_path.write_bytes(b"model")
+
+    db = DatabaseService(str(db_path))
+    alarm_service = AlarmService(db)
+    config = SystemConfig(
+        db_path=str(db_path),
+        model_path=str(model_path),
+        use_gpu=False,
+        enable_voice=False,
+        enable_push=False,
+    )
+    camera_service = CameraService(db, alarm_service, system_config=config)
+    sensor_service = SensorService(db, alarm_service, system_config=config)
+
+    missing_camera = camera_service.create_camera(
+        name="pump-missing",
+        ip="192.0.2.41",
+        room="pump-room-a",
+        location="north",
+        rtsp_url="rtsp://192.0.2.41/live",
+        config={"detect_types": ["water_leak"]},
+    )
+    file_missing_camera = camera_service.create_camera(
+        name="pump-file-missing",
+        ip="192.0.2.42",
+        room="pump-room-a",
+        location="center",
+        rtsp_url="rtsp://192.0.2.42/live",
+        config={"detect_types": ["water_leak"]},
+    )
+    no_roi_camera = camera_service.create_camera(
+        name="pump-no-roi",
+        ip="192.0.2.43",
+        room="pump-room-a",
+        location="south",
+        rtsp_url="rtsp://192.0.2.43/live",
+        config={"detect_types": ["water_leak"]},
+    )
+
+    missing_camera.rois = [
+        CameraROI(
+            id="water-missing",
+            name="Drain Missing",
+            type="water_leak",
+            x=10,
+            y=20,
+            width=40,
+            height=50,
+            enabled=True,
+            config={"diff_threshold": 20, "change_ratio_threshold": 0.12, "alarm_severity": "warning"},
+        )
+    ]
+    camera_service.update_camera(missing_camera)
+
+    file_missing_camera.rois = [
+        CameraROI(
+            id="water-file-missing",
+            name="Drain File Missing",
+            type="water_leak",
+            x=15,
+            y=25,
+            width=45,
+            height=55,
+            enabled=True,
+            config={
+                "diff_threshold": 18,
+                "change_ratio_threshold": 0.2,
+                "alarm_severity": "critical",
+                "baseline_image_path": str(tmp_path / "missing-baseline.png"),
+                "baseline_captured_at": "2026-04-30T08:00:00",
+            },
+        )
+    ]
+    camera_service.update_camera(file_missing_camera)
+
+    service = OperationsService(
+        db=db,
+        alarm_service=alarm_service,
+        camera_service=camera_service,
+        sensor_service=sensor_service,
+        system_config=config,
+        service_started_at=datetime.now() - timedelta(minutes=5),
+    )
+
+    overview = service.build_overview()
+    room_entry = overview["water_acceptance"]["rooms"][0]
+
+    assert room_entry["room_name"] == "pump-room-a"
+    assert room_entry["acceptance_state"] == "baseline_pending"
+    assert room_entry["remediation_target"] == {
+        "camera_id": file_missing_camera.id,
+        "camera_name": "pump-file-missing",
+        "roi_id": "water-file-missing",
+        "roi_name": "Drain File Missing",
+        "roi_type": "water_leak",
+        "issue_code": "baseline_file_missing",
+        "issue_label": "Baseline file missing",
+        "room_name": "pump-room-a",
+    }
+    assert room_entry["remediation_targets"] == [
+        {
+            "camera_id": file_missing_camera.id,
+            "camera_name": "pump-file-missing",
+            "roi_id": "water-file-missing",
+            "roi_name": "Drain File Missing",
+            "roi_type": "water_leak",
+            "issue_code": "baseline_file_missing",
+            "issue_label": "Baseline file missing",
+            "room_name": "pump-room-a",
+        },
+        {
+            "camera_id": missing_camera.id,
+            "camera_name": "pump-missing",
+            "roi_id": "water-missing",
+            "roi_name": "Drain Missing",
+            "roi_type": "water_leak",
+            "issue_code": "baseline_missing",
+            "issue_label": "Baseline missing",
+            "room_name": "pump-room-a",
+        },
+        {
+            "camera_id": no_roi_camera.id,
+            "camera_name": "pump-no-roi",
+            "roi_id": "",
+            "roi_name": "",
+            "roi_type": "water_leak",
+            "issue_code": "no_roi",
+            "issue_label": "No water ROI configured",
+            "room_name": "pump-room-a",
+        },
+    ]
+
+
+def test_water_acceptance_overview_marks_report_refresh_needed_after_room_activity(tmp_path):
+    db_path = tmp_path / "monitor.db"
+    model_path = tmp_path / "model.pt"
+    log_path = tmp_path / "logs"
+    model_path.write_bytes(b"model")
+
+    db = DatabaseService(str(db_path))
+    alarm_service = AlarmService(db)
+    config = SystemConfig(
+        db_path=str(db_path),
+        model_path=str(model_path),
+        log_path=str(log_path),
+        use_gpu=False,
+        enable_voice=False,
+        enable_push=False,
+    )
+    camera_service = CameraService(db, alarm_service, system_config=config)
+    sensor_service = SensorService(db, alarm_service, system_config=config)
+
+    baseline_path = tmp_path / "baseline.png"
+    baseline_path.write_bytes(b"baseline")
+    baseline_captured_at = (datetime.now() - timedelta(minutes=10)).isoformat()
+    camera = camera_service.create_camera(
+        name="pump-ready",
+        ip="192.0.2.51",
+        room="pump-room-b",
+        location="north",
+        rtsp_url="rtsp://192.0.2.51/live",
+        config={"detect_types": ["water_leak"]},
+    )
+    camera.rois = [
+        CameraROI(
+            id="water-ready",
+            name="Drain Ready",
+            type="water_leak",
+            x=10,
+            y=20,
+            width=40,
+            height=50,
+            enabled=True,
+                config={
+                    "diff_threshold": 20,
+                    "change_ratio_threshold": 0.12,
+                    "alarm_severity": "warning",
+                    "baseline_image_path": str(baseline_path),
+                    "baseline_captured_at": baseline_captured_at,
+                },
+            )
+        ]
+    camera_service.update_camera(camera)
+
+    saved_report = camera_service.save_water_leak_acceptance_report(
+        {
+            "report_type": "water_leak_acceptance",
+            "checked_at": "2026-04-30T08:10:00",
+            "overall_status": "pass",
+            "metadata": {
+                "report_name": "pump-room-b-pass",
+                "room_name": "pump-room-b",
+                "operator": "field-user",
+                "reviewer": "qa-user",
+                "notes": "",
+            },
+            "summary": {
+                "selected_camera_count": 1,
+                "total_roi_count": 1,
+                "captured_roi_count": 1,
+                "pending_roi_count": 0,
+                "file_missing_count": 0,
+                "disabled_roi_count": 0,
+                "no_roi_camera_count": 0,
+            },
+            "commissioning_summary": {
+                "requested": 1,
+                "processed": 1,
+                "failed": 0,
+                "items": [],
+            },
+            "checklist": [
+                {"id": "dry_baseline", "label": "Dry baseline captured", "status": "pass", "note": ""},
+                {"id": "wet_alarm", "label": "Wet sample alarm verified", "status": "pass", "note": ""},
+                {"id": "dry_recovery", "label": "Dry recovery verified", "status": "pass", "note": ""},
+            ],
+        }
+    )
+    assert saved_report["overall_status"] == "pass"
+
+    refreshed_camera = camera_service.get_camera(camera.id)
+    refreshed_camera.rois = [
+        CameraROI(
+            id="water-ready",
+            name="Drain Ready",
+            type="water_leak",
+            x=10,
+            y=20,
+            width=40,
+            height=50,
+            enabled=True,
+            config={
+                "diff_threshold": 24,
+                "change_ratio_threshold": 0.12,
+                "alarm_severity": "warning",
+                "baseline_image_path": str(baseline_path),
+                "baseline_captured_at": baseline_captured_at,
+            },
+        )
+    ]
+    camera_service.update_camera(refreshed_camera)
+
+    service = OperationsService(
+        db=db,
+        alarm_service=alarm_service,
+        camera_service=camera_service,
+        sensor_service=sensor_service,
+        system_config=config,
+        service_started_at=datetime.now() - timedelta(minutes=5),
+    )
+
+    overview = service.build_overview()
+    room_entry = overview["water_acceptance"]["rooms"][0]
+
+    assert overview["water_acceptance"]["summary"]["report_stale_count"] == 1
+    assert room_entry["room_name"] == "pump-room-b"
+    assert room_entry["report_status"] == "pass"
+    assert room_entry["acceptance_state"] == "pass"
+    assert room_entry["report_freshness"] == "stale"
+    assert room_entry["report_needs_refresh"] is True
+    assert room_entry["latest_room_activity_at"]
+    assert room_entry["latest_saved_at"]
 
 
 def test_operations_overview_includes_camera_offline_risk_reason(tmp_path):

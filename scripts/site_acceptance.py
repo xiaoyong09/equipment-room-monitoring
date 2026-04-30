@@ -43,6 +43,27 @@ MANUAL_ITEMS = [
     },
 ]
 
+DEFAULT_ACCEPTANCE_TARGETS = {
+    "fire_smoke_water": [
+        "precision",
+        "recall",
+        "false_alarm_rate_per_8h",
+        "first_alarm_latency_seconds",
+    ],
+    "indicator": [
+        "state_classification_accuracy",
+        "continuous_stability_runs",
+    ],
+    "meter": [
+        "mean_absolute_error",
+        "full_scale_error_percent",
+    ],
+    "switch": [
+        "state_classification_accuracy",
+        "confusion_matrix",
+    ],
+}
+
 
 def _append_check(checks: list[dict], check_id: str, category: str, status: str, summary: str, detail: str = "") -> None:
     checks.append(
@@ -176,6 +197,7 @@ def run_site_acceptance(
             "metrics_path": "",
             "dataset_export_path": "",
         },
+        "acceptance_targets": dict(DEFAULT_ACCEPTANCE_TARGETS),
     }
 
     root_response, root_error = _request(client, "get", "/")
@@ -333,6 +355,7 @@ def run_site_acceptance(
 
 
 def render_markdown_report(report: dict) -> str:
+    acceptance_targets = report.get("acceptance_targets") or DEFAULT_ACCEPTANCE_TARGETS
     lines = [
         "# Site Acceptance Report",
         "",
@@ -354,6 +377,13 @@ def render_markdown_report(report: dict) -> str:
         f"- model_path: `{report.get('visual_recognition', {}).get('model_path', '')}`",
         f"- metrics_path: `{report.get('visual_recognition', {}).get('metrics_path', '')}`",
         f"- dataset_export_path: `{report.get('visual_recognition', {}).get('dataset_export_path', '')}`",
+        "",
+        "## Recognition Acceptance Targets",
+        "",
+        f"- fire_smoke_water: `{', '.join(acceptance_targets.get('fire_smoke_water', []))}`",
+        f"- indicator: `{', '.join(acceptance_targets.get('indicator', []))}`",
+        f"- meter: `{', '.join(acceptance_targets.get('meter', []))}`",
+        f"- switch: `{', '.join(acceptance_targets.get('switch', []))}`",
         "",
         "## Automated Checks",
         "",
