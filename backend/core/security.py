@@ -17,7 +17,16 @@ from fastapi.responses import JSONResponse
 
 SESSION_COOKIE_NAME = "monitor_session"
 DEFAULT_SESSION_SECRET = "change-this-session-secret-before-delivery"
+INSECURE_SESSION_SECRETS = {
+    "",
+    DEFAULT_SESSION_SECRET,
+    "test-session-secret-123",
+}
 DEFAULT_PASSWORD_HASH = ""
+
+
+def is_secure_session_secret(value: str) -> bool:
+    return str(value or "").strip() not in INSECURE_SESSION_SECRETS
 
 
 def _b64encode(data: bytes) -> str:
@@ -59,10 +68,11 @@ def verify_password(password: str, stored_hash: str) -> bool:
     return hmac.compare_digest(computed, digest)
 
 
-def create_session_token(username: str, secret: str, ttl_minutes: int) -> str:
+def create_session_token(username: str, secret: str, ttl_minutes: int, role: str = "admin") -> str:
     expires_at = datetime.now(UTC) + timedelta(minutes=max(1, int(ttl_minutes or 1)))
     payload = {
         "sub": username,
+        "role": str(role or "admin"),
         "exp": expires_at.isoformat(),
     }
     payload_encoded = _b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
@@ -102,6 +112,20 @@ def get_authenticated_username(cookie_value: str, secret: str) -> Optional[str]:
     if not payload:
         return None
     return payload.get("sub")
+
+
+def get_authenticated_role(cookie_value: str, secret: str) -> Optional[str]:
+    payload = verify_session_token(cookie_value, secret)
+    if not payload:
+        return None
+    return payload.get("role") or "admin"
+
+
+def build_forbidden_response(message: str = "Insufficient permissions.") -> JSONResponse:
+    return JSONResponse(
+        status_code=403,
+        content={"detail": message},
+    )
 
 
 def is_auth_exempt_http_path(path: str) -> bool:

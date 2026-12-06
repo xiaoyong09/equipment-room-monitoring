@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 import main
 from backend.core.security import hash_password
 from backend.models.config import SystemConfig
+from backend.models.camera import CameraROI
 import scripts.apply_camera_scene_template as apply_script
 import scripts.restore_camera_scene_template_backup as restore_script
 from scripts.apply_camera_scene_template import (
@@ -25,6 +26,7 @@ def _write_template_bundle(tmp_path: Path) -> dict[str, Path]:
     indicators_path = tmp_path / "indicators.json"
     meters_path = tmp_path / "meters.json"
     switches_path = tmp_path / "switches.json"
+    water_leak_rois_path = tmp_path / "water-leak-rois.json"
 
     config_path.write_text(
         json.dumps(
@@ -134,6 +136,25 @@ def _write_template_bundle(tmp_path: Path) -> dict[str, Path]:
         ),
         encoding="utf-8",
     )
+    water_leak_rois_path.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "water-floor",
+                    "name": "Pump floor",
+                    "x": 30,
+                    "y": 380,
+                    "width": 240,
+                    "height": 80,
+                    "enabled": True,
+                    "diff_threshold": 20,
+                    "change_ratio_threshold": 0.25,
+                    "alarm_severity": "critical",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
     return {
         "config_path": config_path,
         "indicators_path": indicators_path,
@@ -198,6 +219,159 @@ def test_apply_scene_template_updates_camera_payloads(client, tmp_path):
     assert backup_payload["camera"]["indicators"] == []
     assert backup_payload["camera"]["meters"] == []
     assert backup_payload["camera"]["switches"] == []
+
+
+def test_scene_template_applies_explicit_water_leak_rois_and_preserves_them_on_rollback(client, tmp_path):
+    created = client.post("/api/cameras", json={"name": "cam-water", "ip": "192.0.2.20"})
+    camera_id = created.json()["id"]
+    bundle_paths = _write_template_bundle(tmp_path)
+    client.post(
+        f"/api/cameras/{camera_id}/water-leak-rois",
+        json=[{
+            "id": "original-water",
+            "name": "Original floor",
+            "x": 1,
+            "y": 2,
+            "width": 30,
+            "height": 40,
+            "diff_threshold": 17,
+            "change_ratio_threshold": 0.2,
+            "alarm_severity": "warning",
+        }],
+    ).raise_for_status()
+    baseline_path = tmp_path / "original-water-baseline.png"
+    baseline_path.write_bytes(b"baseline")
+    camera = main.camera_service.get_camera(camera_id)
+    camera.rois = [
+        CameraROI(
+            id="original-water",
+            name="Original floor",
+            type="water_leak",
+            x=1,
+            y=2,
+            width=30,
+            height=40,
+            enabled=True,
+            config={
+                "diff_threshold": 17,
+                "change_ratio_threshold": 0.2,
+                "alarm_severity": "warning",
+                "baseline_image_path": str(baseline_path),
+                "baseline_captured_at": "2026-07-25T10:00:00",
+                "baseline_audit": [{"action": "capture", "at": "2026-07-25T10:00:00"}],
+            },
+        )
+    ]
+    main.camera_service.update_camera(camera)
+    bundle = load_template_bundle(**bundle_paths)
+
+    first = apply_scene_template(client, camera_id, bundle, dry_run=False, backup_dir=tmp_path / "first-backup")
+    assert first["applied"]["water_leak_rois"] == 0
+    assert first["applied"]["water_leak_rois_applied"] is False
+
+    water_bundle = load_template_bundle(
+        **bundle_paths,
+        water_leak_rois_path=tmp_path / "water-leak-rois.json",
+    )
+    applied = apply_scene_template(client, camera_id, water_bundle, dry_run=False, backup_dir=tmp_path / "water-backup")
+    assert applied["applied"]["water_leak_rois"] == 1
+    assert applied["applied"]["water_leak_rois_applied"] is True
+
+    payload = client.get(f"/api/cameras/{camera_id}").json()
+    water_roi = next(item for item in payload["rois"] if item["type"] == "water_leak")
+    assert water_roi["config"]["diff_threshold"] == 20
+    assert water_roi["config"]["change_ratio_threshold"] == 0.25
+
+    restored = restore_camera_from_backup(client, load_camera_backup(applied["backup"]["path"]), dry_run=False)
+    assert restored["restored"]["water_leak_rois"] == 1
+    restored_roi = next(item for item in client.get(f"/api/cameras/{camera_id}").json()["rois"] if item["type"] == "water_leak")
+    assert restored_roi["id"] == "original-water"
+    assert restored_roi["config"]["diff_threshold"] == 17
+    assert restored_roi["config"]["baseline_image_path"] == str(baseline_path)
+    assert restored_roi["config"]["baseline_captured_at"] == "2026-07-25T10:00:00"
+
+
+def test_scene_template_without_water_file_does_not_clear_existing_water_leak_roi(client, tmp_path):
+    created = client.post("/api/cameras", json={"name": "cam-water-preserve", "ip": "192.0.2.21"})
+    camera_id = created.json()["id"]
+    client.post(
+        f"/api/cameras/{camera_id}/water-leak-rois",
+        json=[{
+            "id": "existing-water",
+            "name": "Existing floor",
+            "x": 1,
+            "y": 2,
+            "width": 30,
+            "height": 40,
+            "diff_threshold": 18,
+            "change_ratio_threshold": 0.2,
+            "alarm_severity": "warning",
+        }],
+    ).raise_for_status()
+
+    bundle = load_template_bundle(**_write_template_bundle(tmp_path))
+    summary = apply_scene_template(client, camera_id, bundle, dry_run=False, backup_dir=tmp_path / "backups")
+
+    assert summary["applied"]["water_leak_rois_applied"] is False
+    payload = client.get(f"/api/cameras/{camera_id}").json()
+    water_roi = next(item for item in payload["rois"] if item["type"] == "water_leak")
+    assert water_roi["id"] == "existing-water"
+    assert water_roi["config"]["diff_threshold"] == 18
+
+
+def test_apply_scene_template_expands_digital_meter_template_and_preserves_sub_displays(client, tmp_path):
+    created = client.post("/api/cameras", json={"name": "cam-digital", "ip": "192.0.2.19"})
+    camera_id = created.json()["id"]
+
+    bundle_paths = _write_template_bundle(tmp_path)
+    meters_path = bundle_paths["meters_path"]
+    meters_path.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "meter-panel-temp",
+                    "name": "温控数字窗",
+                    "x": 10,
+                    "y": 20,
+                    "width": 180,
+                    "height": 60,
+                    "enabled": True,
+                    "unit": "C",
+                    "threshold_min": 0,
+                    "threshold_max": 90,
+                    "digital_meter_template_id": "red-char-window-3field-v1",
+                }
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    bundle = load_template_bundle(**bundle_paths)
+    expanded_meter = bundle["meters"][0]
+
+    assert expanded_meter["digital_meter_template_id"] == "red-char-window-3field-v1"
+    assert expanded_meter["meter_type"] == "digital"
+    assert len(expanded_meter["sub_displays"]) == 3
+    assert expanded_meter["sub_displays"][0]["name"] == "status"
+    assert expanded_meter["sub_displays"][0]["field_text_only"] is True
+    assert expanded_meter["sub_displays"][1]["name"] == "value"
+    assert expanded_meter["sub_displays"][1]["is_primary"] is True
+    assert expanded_meter["sub_displays"][2]["name"] == "unit"
+
+    issues = validate_template_bundle(bundle)
+    assert issues == []
+
+    summary = apply_scene_template(client, camera_id, bundle, dry_run=False, backup_dir=tmp_path / "backups")
+    assert summary["applied"]["meters"] == 1
+
+    payload = client.get(f"/api/cameras/{camera_id}").json()
+    saved_meter = payload["meters"][0]
+    assert saved_meter["digital_meter_template_id"] == "red-char-window-3field-v1"
+    assert saved_meter["meter_type"] == "digital"
+    assert len(saved_meter["sub_displays"]) == 3
+    assert saved_meter["sub_displays"][1]["ocr_backend"] == "red_led_char_window_field_v1"
+    assert saved_meter["sub_displays"][2]["field_text_only"] is True
 
 
 def test_apply_scene_template_dry_run_does_not_mutate_camera(client, tmp_path):
@@ -361,7 +535,7 @@ def test_validate_only_outputs_summary_without_http_client(tmp_path, monkeypatch
     assert body["template_version"]
     assert len(body["template_hash"]) == 64
     assert body["template_validation"]["ok"] is True
-    assert body["counts"] == {"indicators": 1, "meters": 1, "switches": 1}
+    assert body["counts"] == {"indicators": 1, "meters": 1, "switches": 1, "water_leak_rois": 0}
     assert body["issues"] == []
 
 
@@ -375,7 +549,12 @@ def test_template_metadata_is_stable_for_same_bundle(tmp_path):
 
     assert first_summary["template_version"] == second_summary["template_version"]
     assert first_summary["template_hash"] == second_summary["template_hash"]
-    assert first_summary["template_validation"]["counts"] == {"indicators": 1, "meters": 1, "switches": 1}
+    assert first_summary["template_validation"]["counts"] == {
+        "indicators": 1,
+        "meters": 1,
+        "switches": 1,
+        "water_leak_rois": 0,
+    }
 
 
 def test_validate_template_bundle_rejects_meter_without_hsv_fields(tmp_path):

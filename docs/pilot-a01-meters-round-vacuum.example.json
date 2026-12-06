@@ -1,0 +1,31 @@
+[
+  {
+    "id": "meter-round-vacuum",
+    "name": "圆形真空表",
+    "x": 120,
+    "y": 120,
+    "width": 220,
+    "height": 220,
+    "enabled": true,
+    "meter_type": "analog",
+    "scale_min": -0.1,
+    "scale_max": 0.0,
+    "threshold_min": null,
+    "threshold_max": null,
+    "unit": "MPa",
+    "center_x": 230,
+    "center_y": 230,
+    "angle_min": 45.0,
+    "angle_max": 315.0,
+    "needle_hsv_lower": [0, 0, 0],
+    "needle_hsv_upper": [179, 150, 160],
+    "pointer_backend": "line_pointer",
+    "panel_detection_profile": "",
+    "angle_calibration_points": [],
+    "normal_min": null,
+    "normal_max": null,
+    "warning_min": null,
+    "warning_max": null,
+    "display_precision": 3
+  }
+]

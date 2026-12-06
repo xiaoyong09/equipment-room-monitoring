@@ -1,9 +1,9 @@
 const WATER_LEAK_STATUS_TEXT = {
-  captured: 'Captured',
-  missing: 'Baseline Missing',
-  file_missing: 'Missing Baseline File',
-  disabled: 'Disabled',
-  no_roi: 'No Water ROI',
+  captured: '已采集',
+  missing: '待采集基线',
+  file_missing: '基线文件缺失',
+  disabled: '已停用',
+  no_roi: '未配置积水 ROI',
 }
 
 const CSV_HEADERS = [

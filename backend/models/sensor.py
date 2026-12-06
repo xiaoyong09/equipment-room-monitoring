@@ -53,6 +53,20 @@ class Sensor:
     warning_high: Optional[float] = None
     critical_low: Optional[float] = None
     critical_high: Optional[float] = None
+
+    # Optional per-sensor reliability overrides. None inherits the system policy.
+    confirmation_samples_override: Optional[int] = None
+    recovery_samples_override: Optional[int] = None
+    hysteresis_override: Optional[float] = None
+    max_change_per_minute_override: Optional[float] = None
+    physical_min_value: Optional[float] = None
+    physical_max_value: Optional[float] = None
+    calibration_scale: float = 1.0
+    calibration_offset: float = 0.0
+    calibration_version: str = ""
+    calibrated_at: Optional[datetime] = None
+    calibration_interval_days: int = 365
+    register_mapping_quality: str = "not_applicable"
     
     # 状态
     status: SensorStatus = SensorStatus.OFFLINE
@@ -80,6 +94,18 @@ class Sensor:
             'warning_high': self.warning_high,
             'critical_low': self.critical_low,
             'critical_high': self.critical_high,
+            'confirmation_samples_override': self.confirmation_samples_override,
+            'recovery_samples_override': self.recovery_samples_override,
+            'hysteresis_override': self.hysteresis_override,
+            'max_change_per_minute_override': self.max_change_per_minute_override,
+            'physical_min_value': self.physical_min_value,
+            'physical_max_value': self.physical_max_value,
+            'calibration_scale': self.calibration_scale,
+            'calibration_offset': self.calibration_offset,
+            'calibration_version': self.calibration_version,
+            'calibrated_at': self.calibrated_at.isoformat() if self.calibrated_at else None,
+            'calibration_interval_days': self.calibration_interval_days,
+            'register_mapping_quality': self.register_mapping_quality,
             'status': self.status.value,
             'current_value': self.current_value,
             'last_value_time': self.last_value_time.isoformat() if self.last_value_time else None,
@@ -105,6 +131,18 @@ class Sensor:
             warning_high=data.get('warning_high'),
             critical_low=data.get('critical_low'),
             critical_high=data.get('critical_high'),
+            confirmation_samples_override=data.get('confirmation_samples_override'),
+            recovery_samples_override=data.get('recovery_samples_override'),
+            hysteresis_override=data.get('hysteresis_override'),
+            max_change_per_minute_override=data.get('max_change_per_minute_override'),
+            physical_min_value=data.get('physical_min_value'),
+            physical_max_value=data.get('physical_max_value'),
+            calibration_scale=float(data.get('calibration_scale', 1.0) or 1.0),
+            calibration_offset=float(data.get('calibration_offset', 0.0) or 0.0),
+            calibration_version=data.get('calibration_version', ''),
+            calibrated_at=datetime.fromisoformat(data['calibrated_at']) if data.get('calibrated_at') else None,
+            calibration_interval_days=max(1, int(data.get('calibration_interval_days', 365) or 365)),
+            register_mapping_quality=data.get('register_mapping_quality', 'not_applicable'),
             status=SensorStatus(data.get('status', 'offline')),
             current_value=data.get('current_value'),
             last_value_time=datetime.fromisoformat(data['last_value_time']) if data.get('last_value_time') else None,
@@ -158,10 +196,10 @@ gateway_id=data.get('gateway_id', ''),
         
         return None
     
-    def update_value(self, value: float):
+    def update_value(self, value: float, timestamp: Optional[datetime] = None):
         """更新传感器值"""
         self.current_value = value
-        self.last_value_time = datetime.now()
+        self.last_value_time = timestamp or datetime.now()
         self.updated_at = datetime.now()
         self.status = SensorStatus.ONLINE
 
@@ -172,7 +210,14 @@ class SensorData:
     sensor_id: str
     value: float
     timestamp: datetime = field(default_factory=datetime.now)
-    quality: str = "good"  # good, uncertain, bad
+    quality: str = "good"  # good, uncertain, bad, stale, clock_skew, out_of_order
+    # The accepted value remains `value`; these fields preserve ingest provenance.
+    raw_value: Optional[float] = None
+    converted_value: Optional[float] = None
+    calibrated_value: Optional[float] = None
+    calibration_version: str = ""
+    source_quality: str = ""
+    quality_reason: str = ""
     
     # 关联信息
     camera_id: Optional[str] = None  # 关联摄像头（用于联动抓拍）
@@ -183,6 +228,12 @@ class SensorData:
             'value': self.value,
             'timestamp': self.timestamp.isoformat(),
             'quality': self.quality,
+            'raw_value': self.raw_value,
+            'converted_value': self.converted_value,
+            'calibrated_value': self.calibrated_value,
+            'calibration_version': self.calibration_version,
+            'source_quality': self.source_quality,
+            'quality_reason': self.quality_reason,
             'camera_id': self.camera_id
         }
 

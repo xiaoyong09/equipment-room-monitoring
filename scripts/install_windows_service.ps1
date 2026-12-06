@@ -13,6 +13,30 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $projectRoot
 
+function Resolve-PreferredPythonExe {
+    param(
+        [string]$ProjectRoot,
+        [string]$RequestedPythonExe = ''
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($RequestedPythonExe)) {
+        return $RequestedPythonExe
+    }
+
+    $candidates = @(
+        (Join-Path $ProjectRoot '.venv\Scripts\python.exe'),
+        (Join-Path $ProjectRoot 'python-runtime\python.exe')
+    )
+
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) {
+            return $candidate
+        }
+    }
+
+    return (Get-Command python).Source
+}
+
 if ([string]::IsNullOrWhiteSpace($WinSWExePath)) {
     throw 'Please provide -WinSWExePath pointing to WinSW-x64.exe or an equivalent WinSW executable.'
 }
@@ -22,13 +46,7 @@ if (-not (Test-Path $WinSWExePath)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($PythonExe)) {
-    $venvPython = Join-Path $projectRoot '.venv\Scripts\python.exe'
-    if (Test-Path $venvPython) {
-        $PythonExe = $venvPython
-    }
-    else {
-        $PythonExe = (Get-Command python).Source
-    }
+    $PythonExe = Resolve-PreferredPythonExe -ProjectRoot $projectRoot
 }
 
 if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
@@ -41,7 +59,7 @@ if ([string]::IsNullOrWhiteSpace($FrontendDist)) {
 
 $env:MONITOR_CONFIG_PATH = $ConfigPath
 $env:MONITOR_FRONTEND_DIST = $FrontendDist
-python .\scripts\preflight_check.py
+& $PythonExe .\scripts\preflight_check.py
 
 $serviceExe = Join-Path $projectRoot "$ServiceName.exe"
 $serviceXml = Join-Path $projectRoot "$ServiceName.xml"

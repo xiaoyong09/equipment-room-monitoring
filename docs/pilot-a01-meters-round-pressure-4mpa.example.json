@@ -1,0 +1,31 @@
+[
+  {
+    "id": "meter-round-pressure-4mpa",
+    "name": "圆形压力表-4MPa",
+    "x": 120,
+    "y": 120,
+    "width": 240,
+    "height": 240,
+    "enabled": true,
+    "meter_type": "analog",
+    "scale_min": 0.0,
+    "scale_max": 4.0,
+    "threshold_min": null,
+    "threshold_max": null,
+    "unit": "MPa",
+    "center_x": 240,
+    "center_y": 240,
+    "angle_min": 45.0,
+    "angle_max": 315.0,
+    "needle_hsv_lower": [0, 0, 0],
+    "needle_hsv_upper": [179, 150, 170],
+    "pointer_backend": "line_pointer",
+    "panel_detection_profile": "",
+    "angle_calibration_points": [],
+    "normal_min": null,
+    "normal_max": null,
+    "warning_min": null,
+    "warning_max": null,
+    "display_precision": 2
+  }
+]

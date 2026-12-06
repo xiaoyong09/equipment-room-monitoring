@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { annotationApi } from '@/utils/api'
+import { annotationApi } from '@/api'
 import {
+  buildAnnotationProjectPayload,
   buildAnnotationReviewPayload,
   filterAnnotationItems,
   normalizeAnnotationItem
@@ -37,6 +38,34 @@ export const useAnnotationStore = defineStore('annotation', () => {
     }
   }
 
+  async function createProject(draft) {
+    loading.value = true
+    try {
+      const project = await annotationApi.createProject(buildAnnotationProjectPayload(draft))
+      projects.value = [
+        project,
+        ...projects.value.filter(item => item.id !== project.id)
+      ]
+      return project
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function exportProject(projectId) {
+    const selectedProjectId = String(projectId || '').trim()
+    if (!selectedProjectId) {
+      throw new Error('Select an annotation project before exporting a dataset')
+    }
+
+    loading.value = true
+    try {
+      return await annotationApi.exportProject(selectedProjectId)
+    } finally {
+      loading.value = false
+    }
+  }
+
   async function loadItem(itemId) {
     loading.value = true
     try {
@@ -67,6 +96,8 @@ export const useAnnotationStore = defineStore('annotation', () => {
     currentItem,
     fetchProjects,
     fetchItems,
+    createProject,
+    exportProject,
     loadItem,
     saveReview
   }

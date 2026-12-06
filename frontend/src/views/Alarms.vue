@@ -7,8 +7,76 @@
       </div>
     </div>
 
+    <div class="sla-overview">
+      <div class="sla-overview__item">
+        <span>开放告警</span>
+        <strong>{{ slaSummary?.open_total || 0 }}</strong>
+      </div>
+      <div class="sla-overview__item sla-overview__item--danger">
+        <span>已超时</span>
+        <strong>{{ slaSummary?.overdue_total || 0 }}</strong>
+      </div>
+      <div class="sla-overview__item sla-overview__item--warning">
+        <span>即将到期</span>
+        <strong>{{ slaSummary?.due_soon_total || 0 }}</strong>
+      </div>
+      <div class="sla-overview__item">
+        <span>未分配</span>
+        <strong>{{ slaSummary?.unassigned_total || 0 }}</strong>
+      </div>
+      <div class="sla-overview__item">
+        <span>优先队列</span>
+        <strong>{{ slaSummary?.priority_total || 0 }}</strong>
+      </div>
+      <div class="sla-overview__meta">
+        最久超时：{{ formatDuration(slaSummary?.oldest_overdue_seconds || 0) }}
+      </div>
+    </div>
+
+    <div class="quality-overview">
+      <div class="quality-overview__item">
+        <span>复核覆盖率</span>
+        <strong>{{ formatRate(alarmQuality.review_coverage_rate) }}</strong>
+      </div>
+      <div class="quality-overview__item">
+        <span>误报率</span>
+        <strong>{{ formatRate(alarmReview.false_positive_rate) }}</strong>
+      </div>
+      <div class="quality-overview__item">
+        <span>多源确认</span>
+        <strong>{{ alarmQuality.multi_source_confirmed_total || 0 }}</strong>
+      </div>
+      <div class="quality-overview__item">
+        <span>待补证据</span>
+        <strong>{{ alarmQuality.single_source_pending_total || 0 }}</strong>
+      </div>
+      <div class="quality-overview__item quality-overview__item--warning">
+        <span>校准建议</span>
+        <strong>{{ alarmRecommendations.length }}</strong>
+      </div>
+    </div>
+
+    <div class="quality-overview">
+      <div class="quality-overview__item quality-overview__item--warning">
+        <span>待人工复核</span>
+        <strong>{{ reviewQueue.pending_total || 0 }}</strong>
+      </div>
+      <div class="quality-overview__item">
+        <span>距 95% 复核</span>
+        <strong>{{ reviewQueue.required_to_reach_95pct || 0 }}</strong>
+      </div>
+    </div>
+
     <div class="table-container">
       <div class="toolbar">
+        <el-radio-group v-model="slaView" size="small" class="sla-view-switch" @change="handleSlaViewChange">
+          <el-radio-button value="all">全部 {{ total }}</el-radio-button>
+          <el-radio-button value="priority">优先队列 {{ slaSummary?.priority_total || 0 }}</el-radio-button>
+          <el-radio-button value="overdue">已超时 {{ slaSummary?.overdue_total || 0 }}</el-radio-button>
+          <el-radio-button value="due_soon">即将到期 {{ slaSummary?.due_soon_total || 0 }}</el-radio-button>
+          <el-radio-button value="unassigned">未分配 {{ slaSummary?.unassigned_total || 0 }}</el-radio-button>
+          <el-radio-button value="review">人工复核 {{ reviewQueue.pending_total || 0 }}</el-radio-button>
+        </el-radio-group>
         <el-select v-model="statusFilter" placeholder="状态筛选" clearable @change="fetchAlarms">
           <el-option label="待处理" value="pending" />
           <el-option label="处理中" value="handling" />
@@ -17,7 +85,7 @@
         </el-select>
       </div>
 
-      <el-table :data="alarms" v-loading="loading">
+      <el-table :data="displayedAlarms" v-loading="loading && slaView === 'all'">
         <el-table-column prop="title" label="报警标题" min-width="220" show-overflow-tooltip />
         <el-table-column prop="alarm_type" label="类型" width="120">
           <template #default="{ row }">
@@ -30,6 +98,18 @@
           </template>
         </el-table-column>
         <el-table-column prop="source_name" label="来源" width="140" />
+        <el-table-column label="证据" min-width="150">
+          <template #default="{ row }">
+            <el-tag
+              size="small"
+              :type="row.data?.correlation?.evidence_state === 'multi_source_confirmed' ? 'success' : 'info'"
+            >
+              {{ row.data?.correlation?.evidence_state === 'multi_source_confirmed'
+                ? `多源确认 (${row.data.correlation.source_types.join(' + ')})`
+                : '单源待确认' }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="流程" min-width="220">
           <template #default="{ row }">
             <div class="workflow-cell">
@@ -53,7 +133,11 @@
                 </el-tag>
               </div>
               <div class="roi-summary__meta">当前值：{{ getAlarmRoiSummary(row).value }}</div>
+              <div v-if="getAlarmRoiSummary(row).expected" class="roi-summary__meta">正常状态：{{ getAlarmRoiSummary(row).expected }}</div>
               <div class="roi-summary__meta">阈值：{{ getAlarmRoiSummary(row).threshold }}</div>
+              <div v-if="getAlarmRoiSummary(row).qualityStatus && getAlarmRoiSummary(row).qualityStatus !== 'normal'" class="roi-summary__meta">
+                质量状态：{{ getAlarmRoiSummary(row).qualityStatus }}
+              </div>
             </div>
             <span v-else>-</span>
           </template>
@@ -69,9 +153,34 @@
             {{ formatTime(row.occurred_at) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="380" fixed="right">
+        <el-table-column label="操作" width="600" fixed="right">
           <template #default="{ row }">
             <el-button size="small" @click="openDetail(row)">详情</el-button>
+            <el-button
+              v-if="['pending', 'handling'].includes(row.status)"
+              size="small"
+              type="success"
+              @click="reviewAlarm(row, 'true_positive')"
+            >
+              确认有效
+            </el-button>
+            <el-button
+              v-if="['pending', 'handling'].includes(row.status)"
+              size="small"
+              type="warning"
+              @click="reviewAlarm(row, 'false_positive')"
+            >
+              标记误报
+            </el-button>
+            <el-button
+              v-if="row.workflow?.is_overdue"
+              type="danger"
+              size="small"
+              :loading="escalatingAlarmId === row.id"
+              @click="quickEscalate(row)"
+            >
+              一键升级
+            </el-button>
             <el-button
               v-if="row.status === 'pending'"
               type="warning"
@@ -109,7 +218,7 @@
         </el-table-column>
       </el-table>
 
-      <div class="pagination">
+      <div v-if="slaView === 'all'" class="pagination">
         <el-pagination
           v-model:current-page="currentPage"
           v-model:page-size="pageSize"
@@ -155,6 +264,17 @@
         </div>
 
         <div class="alarm-detail__section">
+          <div class="alarm-detail__section-title">鐜板満褰曢煶</div>
+          <div v-if="detailData.alarm?.audio_url" class="alarm-detail__audio">
+            <audio :src="detailData.alarm.audio_url" controls preload="none" class="alarm-detail__audio-player"></audio>
+            <a :href="detailData.alarm.audio_url" target="_blank" rel="noopener" class="alarm-detail__audio-link">涓嬭浇褰曢煶</a>
+          </div>
+          <div v-else class="alarm-detail__empty">
+            {{ audioEmptyText }}
+          </div>
+        </div>
+
+        <div class="alarm-detail__section">
           <div class="alarm-detail__section-title">现场截图</div>
           <div v-if="detailData.alarm?.image_url" class="alarm-detail__snapshot">
             <img :src="detailData.alarm.image_url" alt="alarm snapshot">
@@ -173,11 +293,11 @@
             </div>
             <div class="alarm-detail__item">
               <span class="alarm-detail__label">状态</span>
-              <span>{{ detailData.workOrder.status || '-' }}</span>
+              <span>{{ getWorkOrderStatusText(detailData.workOrder.status) }}</span>
             </div>
             <div class="alarm-detail__item">
               <span class="alarm-detail__label">优先级</span>
-              <span>{{ detailData.workOrder.priority || '-' }}</span>
+              <span>{{ getWorkOrderPriorityText(detailData.workOrder.priority) }}</span>
             </div>
             <div class="alarm-detail__item">
               <span class="alarm-detail__label">负责人</span>
@@ -195,8 +315,52 @@
           <div v-else class="alarm-detail__empty">当前报警还没有关联工单。</div>
         </div>
 
+        <div v-if="hasRoiSummary(detailData.alarm)" class="alarm-detail__section">
+          <div class="alarm-detail__section-title">ROI 语义</div>
+          <div class="alarm-detail__grid">
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">ROI</span>
+              <span>{{ getAlarmRoiSummary(detailData.alarm).name }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">当前状态</span>
+              <span>{{ getAlarmRoiSummary(detailData.alarm).value }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">正常状态</span>
+              <span>{{ getAlarmRoiSummary(detailData.alarm).expected || '-' }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">阈值</span>
+              <span>{{ getAlarmRoiSummary(detailData.alarm).threshold }}</span>
+            </div>
+            <div class="alarm-detail__item">
+              <span class="alarm-detail__label">质量状态</span>
+              <span>{{ getAlarmRoiSummary(detailData.alarm).qualityStatus || '-' }}</span>
+            </div>
+          </div>
+        </div>
+
         <div class="alarm-detail__section">
           <div class="alarm-detail__section-title">通知记录</div>
+          <div class="alarm-detail__notification-summary">
+            <div>
+              <span>通知总数</span>
+              <strong>{{ alarmNotificationSummary.total }}</strong>
+            </div>
+            <div>
+              <span>已送达</span>
+              <strong>{{ alarmNotificationSummary.sent_total }}</strong>
+            </div>
+            <div>
+              <span>发送失败</span>
+              <strong>{{ alarmNotificationSummary.failed_total }}</strong>
+            </div>
+            <div>
+              <span>重试次数</span>
+              <strong>{{ alarmNotificationSummary.retry_total }}</strong>
+            </div>
+          </div>
           <div v-if="detailData.notifications.length" class="alarm-detail__history">
             <div v-for="event in detailData.notifications" :key="event.id" class="alarm-detail__history-item">
               <div class="alarm-detail__history-head">
@@ -204,12 +368,64 @@
                 <el-tag size="small" :type="getNotificationStatusTag(event.status)">{{ getNotificationStatusText(event.status) }}</el-tag>
               </div>
               <div class="alarm-detail__history-meta">
-                webhook / {{ formatTime(event.sent_at) }} / {{ event.error_message || event.response_excerpt || '-' }}
+                回调 / {{ formatTime(event.last_attempt_at || event.sent_at) }} / 尝试 {{ event.attempt_count || 1 }} 次 / {{ event.error_message || event.response_excerpt || '-' }}
+              </div>
+              <div v-if="event.status === 'failed'" class="alarm-detail__history-actions">
+                <el-button
+                  size="small"
+                  type="warning"
+                  :loading="retryingNotificationId === event.id"
+                  @click="retryNotification(event)"
+                >
+                  重试通知
+                </el-button>
               </div>
             </div>
           </div>
           <div v-else class="alarm-detail__empty">当前报警没有通知记录。</div>
         </div>
+      </div>
+
+      <div class="alarm-detail__section">
+        <div class="alarm-detail__section-title">处置证据</div>
+        <div class="alarm-detail__evidence-form">
+          <el-select v-model="evidenceForm.type" class="alarm-detail__evidence-type" placeholder="证据类型">
+            <el-option label="现场抓拍" value="snapshot" />
+            <el-option label="照片" value="photo" />
+            <el-option label="截图" value="screenshot" />
+            <el-option label="备注" value="note" />
+          </el-select>
+          <el-input v-model="evidenceForm.label" class="alarm-detail__evidence-label" placeholder="证据标题" />
+          <el-input v-model="evidenceForm.uri" class="alarm-detail__evidence-uri" placeholder="可选链接或文件路径" />
+          <el-input v-model="evidenceForm.note" class="alarm-detail__evidence-note" type="textarea" :rows="2" placeholder="处置说明" />
+          <el-button type="primary" :loading="evidenceSubmitting" @click="submitEvidence">留存证据</el-button>
+        </div>
+        <div class="alarm-detail__evidence-toolbar">
+          <el-select v-model="evidenceTypeFilter" class="alarm-detail__evidence-filter" clearable placeholder="筛选类型">
+            <el-option label="现场抓拍" value="snapshot" />
+            <el-option label="照片" value="photo" />
+            <el-option label="截图" value="screenshot" />
+            <el-option label="备注" value="note" />
+          </el-select>
+          <el-input v-model="evidenceKeywordFilter" class="alarm-detail__evidence-keyword" clearable placeholder="按标题、说明或链接搜索" />
+          <el-button @click="resetEvidenceFilters">重置筛选</el-button>
+          <div class="alarm-detail__evidence-count">
+            显示 {{ filteredDetailEvidence.length }} / {{ detailEvidenceTotal }} 条
+          </div>
+        </div>
+        <div v-if="filteredDetailEvidence.length" class="alarm-detail__history">
+          <div v-for="item in filteredDetailEvidence" :key="item.id" class="alarm-detail__history-item">
+            <div class="alarm-detail__history-head">
+              <span>{{ item.label || item.type || '证据' }}</span>
+              <el-tag size="small">{{ item.type || '-' }}</el-tag>
+            </div>
+            <div class="alarm-detail__history-meta">
+              {{ formatTime(item.captured_at) }} / {{ item.captured_by || '系统' }} / {{ item.uri || item.note || '-' }}
+            </div>
+          </div>
+        </div>
+        <div v-else-if="detailEvidenceTotal > 0" class="alarm-detail__empty">当前筛选条件下没有匹配的证据。</div>
+        <div v-else class="alarm-detail__empty">当前告警尚未留存处置证据。</div>
       </div>
     </el-dialog>
 
@@ -267,15 +483,26 @@ import {
   ElMessage,
   ElOption,
   ElPagination,
+  ElRadioButton,
+  ElRadioGroup,
   ElSelect,
   ElTable,
   ElTableColumn,
   ElTag
 } from 'element-plus'
-import { alarmApi } from '@/utils/api'
+import { alarmApi } from '@/api'
 import { useAlarmStore } from '@/stores/alarm'
 import { useAuthStore } from '@/stores/auth'
-import { getAlarmSnapshotEmptyText, getNotificationStatusText, normalizeAlarmDetail } from '@/utils/alarmDetail'
+import {
+  filterAlarmEvidence,
+  getAlarmAudioEmptyText,
+  getAlarmSnapshotEmptyText,
+  getNotificationStatusText,
+  getWorkOrderPriorityText,
+  getWorkOrderStatusText,
+  normalizeAlarmDetail
+} from '@/utils/alarmDetail'
+import { buildAlarmNotificationSummary } from '@/utils/alarmNotificationStats'
 import { getAlarmRoiSummary, getSeverityTagType, getSeverityText } from '@/utils/roiRealtime'
 
 const alarmStore = useAlarmStore()
@@ -284,6 +511,33 @@ const authStore = useAuthStore()
 const loading = computed(() => alarmStore.loading)
 const alarms = computed(() => alarmStore.alarms)
 const total = computed(() => alarmStore.total)
+const slaSummary = computed(() => alarmStore.slaSummary || {})
+const alarmStats = computed(() => alarmStore.stats || {})
+const alarmQuality = computed(() => alarmStats.value.quality || {})
+const alarmReview = computed(() => alarmStats.value.review || {})
+const alarmRecommendations = computed(() => Array.isArray(alarmStats.value.recommendations) ? alarmStats.value.recommendations : [])
+const reviewQueue = ref({})
+const slaView = ref('all')
+const slaSampleLimit = 50
+
+const slaViewItems = computed(() => {
+  const summary = slaSummary.value || {}
+  switch (slaView.value) {
+    case 'priority':
+      return Array.isArray(summary.priority_items) ? summary.priority_items : []
+    case 'overdue':
+      return Array.isArray(summary.overdue_items) ? summary.overdue_items : []
+    case 'due_soon':
+      return Array.isArray(summary.due_soon_items) ? summary.due_soon_items : []
+    case 'unassigned':
+      return Array.isArray(summary.unassigned_items) ? summary.unassigned_items : []
+    case 'review':
+      return Array.isArray(reviewQueue.value.items) ? reviewQueue.value.items : []
+    default:
+      return alarms.value
+  }
+})
+const displayedAlarms = computed(() => slaViewItems.value)
 
 const statusFilter = ref('')
 const currentPage = ref(1)
@@ -292,6 +546,28 @@ const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detailData = ref(normalizeAlarmDetail())
 const snapshotEmptyText = computed(() => getAlarmSnapshotEmptyText(detailData.value))
+const audioEmptyText = computed(() => getAlarmAudioEmptyText(detailData.value))
+const detailEvidence = computed(() => {
+  const items = detailData.value.alarm?.workflow?.evidence
+  return Array.isArray(items) ? items : []
+})
+const detailEvidenceTotal = computed(() => detailEvidence.value.length)
+const evidenceTypeFilter = ref('')
+const evidenceKeywordFilter = ref('')
+const filteredDetailEvidence = computed(() => filterAlarmEvidence(detailEvidence.value, {
+  type: evidenceTypeFilter.value,
+  keyword: evidenceKeywordFilter.value
+}))
+const alarmNotificationSummary = computed(() => buildAlarmNotificationSummary(detailData.value.notifications))
+const evidenceSubmitting = ref(false)
+const retryingNotificationId = ref('')
+const escalatingAlarmId = ref('')
+const evidenceForm = ref({
+  type: 'snapshot',
+  label: '',
+  uri: '',
+  note: ''
+})
 
 const assignVisible = ref(false)
 const assignId = ref(null)
@@ -328,24 +604,109 @@ const filteredNoteTemplates = computed(() => {
 })
 
 async function fetchAlarms() {
-  await alarmStore.fetchAlarms({
-    status: statusFilter.value,
-    limit: pageSize.value,
-    offset: (currentPage.value - 1) * pageSize.value
-  })
+  await Promise.all([
+    alarmStore.fetchAlarms({
+      status: statusFilter.value,
+      limit: pageSize.value,
+      offset: (currentPage.value - 1) * pageSize.value
+    }),
+    refreshSlaSummary(),
+    refreshReviewQueue(),
+    alarmStore.fetchStats(30)
+  ])
+}
+
+async function refreshSlaSummary() {
+  await alarmStore.fetchSlaSummary({ due_soon_minutes: 15, sample_limit: slaSampleLimit })
+}
+
+async function refreshReviewQueue() {
+  try {
+    reviewQueue.value = await alarmApi.getReviewQueue({ days: 30, limit: slaSampleLimit })
+  } catch (error) {
+    reviewQueue.value = {}
+    ElMessage.error(error.response?.data?.detail || 'Failed to load manual review queue')
+  }
+}
+
+async function handleSlaViewChange() {
+  currentPage.value = 1
+  if (slaView.value === 'review') {
+    await refreshReviewQueue()
+  } else if (slaView.value !== 'all') {
+    await refreshSlaSummary()
+  }
 }
 
 async function openDetail(alarm) {
   detailVisible.value = true
   detailLoading.value = true
   detailData.value = normalizeAlarmDetail()
+  resetEvidenceFilters()
+  resetEvidenceForm(alarm)
   try {
     detailData.value = normalizeAlarmDetail(await alarmApi.getDetail(alarm.id))
+    resetEvidenceForm(detailData.value.alarm)
   } catch (error) {
     detailVisible.value = false
     ElMessage.error(error.response?.data?.detail || '加载报警详情失败')
   } finally {
     detailLoading.value = false
+  }
+}
+
+function resetEvidenceForm(alarm = {}) {
+  evidenceForm.value = {
+    type: alarm?.image_url ? 'snapshot' : 'note',
+    label: alarm?.image_url ? 'Snapshot' : 'Disposition note',
+    uri: alarm?.image_url || '',
+    note: ''
+  }
+}
+
+function resetEvidenceFilters() {
+  evidenceTypeFilter.value = ''
+  evidenceKeywordFilter.value = ''
+}
+
+async function submitEvidence() {
+  const alarmId = detailData.value.alarm?.id
+  if (!alarmId) {
+    return
+  }
+  evidenceSubmitting.value = true
+  try {
+    await alarmApi.addEvidence(alarmId, {
+      ...evidenceForm.value,
+      captured_by: authStore.username || detailData.value.alarm?.handler || 'admin',
+      metadata: { source: 'alarm_detail' }
+    })
+    detailData.value = normalizeAlarmDetail(await alarmApi.getDetail(alarmId))
+    resetEvidenceForm(detailData.value.alarm)
+    fetchAlarms()
+    refreshSlaSummary()
+    ElMessage.success('Evidence saved')
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || 'Failed to save evidence')
+  } finally {
+    evidenceSubmitting.value = false
+  }
+}
+
+async function retryNotification(event) {
+  const alarmId = detailData.value.alarm?.id
+  if (!alarmId || !event?.id) {
+    return
+  }
+  retryingNotificationId.value = event.id
+  try {
+    await alarmApi.retryNotification(alarmId, event.id)
+    detailData.value = normalizeAlarmDetail(await alarmApi.getDetail(alarmId))
+    ElMessage.success('通知已重试')
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '通知重试失败')
+  } finally {
+    retryingNotificationId.value = ''
   }
 }
 
@@ -356,6 +717,21 @@ async function handleAlarm(alarm) {
     fetchAlarms()
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || '操作失败')
+  }
+}
+
+async function reviewAlarm(alarm, classification) {
+  try {
+    await alarmStore.reviewAlarm(alarm.id, {
+      classification,
+      reviewer: authStore.username || 'admin',
+      reason: classification === 'false_positive' ? 'operator_review' : 'operator_confirmed',
+      note: classification === 'false_positive' ? 'Marked as false positive by operator.' : 'Confirmed as a valid alarm by operator.'
+    })
+    ElMessage.success(classification === 'false_positive' ? '已标记为误报' : '已标记为有效告警')
+    await fetchAlarms()
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '复核操作失败')
   }
 }
 
@@ -380,6 +756,24 @@ async function submitAssign() {
     fetchAlarms()
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || '转派失败')
+  }
+}
+
+async function quickEscalate(alarm) {
+  if (!alarm?.id) {
+    return
+  }
+  escalatingAlarmId.value = alarm.id
+  try {
+    await alarmStore.escalateAlarm(alarm.id, {
+      assigned_by: authStore.username || '管理员'
+    })
+    ElMessage.success('已按分发规则升级')
+    await fetchAlarms()
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '升级失败，请先检查告警分发联系人')
+  } finally {
+    escalatingAlarmId.value = ''
   }
 }
 
@@ -507,6 +901,23 @@ function formatTime(value) {
   return new Date(value).toLocaleString('zh-CN')
 }
 
+function formatDuration(seconds) {
+  const totalSeconds = Math.max(0, Number(seconds || 0))
+  if (totalSeconds <= 0) {
+    return '-'
+  }
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  if (hours > 0) {
+    return `${hours}h ${minutes}m`
+  }
+  return `${minutes}m`
+}
+
+function formatRate(value) {
+  return `${(Math.max(0, Math.min(1, Number(value || 0))) * 100).toFixed(1)}%`
+}
+
 onMounted(() => {
   Promise.all([
     fetchAlarms(),
@@ -527,7 +938,95 @@ onMounted(() => {
 }
 
 .toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   margin-bottom: 16px;
+}
+
+.sla-overview {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
+  gap: 12px;
+  align-items: stretch;
+  margin-bottom: 16px;
+}
+
+.quality-overview {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.quality-overview__item {
+  padding: 12px 14px;
+  border: 1px solid #dbe5ef;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.quality-overview__item span {
+  display: block;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.quality-overview__item strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 20px;
+  color: #0f172a;
+}
+
+.quality-overview__item--warning strong {
+  color: #b45309;
+}
+
+.sla-overview__item,
+.sla-overview__meta {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.sla-overview__item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sla-overview__item span,
+.sla-overview__meta {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.sla-overview__item strong {
+  font-size: 22px;
+  line-height: 1.1;
+  color: #0f172a;
+}
+
+.sla-overview__item--danger strong {
+  color: #dc2626;
+}
+
+.sla-overview__item--warning strong {
+  color: #d97706;
+}
+
+.sla-overview__meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
+.sla-view-switch {
+  flex: 1 1 auto;
 }
 
 .pagination {
@@ -628,6 +1127,22 @@ onMounted(() => {
   border-radius: 8px;
 }
 
+.alarm-detail__audio {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.alarm-detail__audio-player {
+  width: 100%;
+}
+
+.alarm-detail__audio-link {
+  width: fit-content;
+  color: #2563eb;
+  text-decoration: none;
+}
+
 .alarm-detail__empty {
   padding: 14px;
   border-radius: 10px;
@@ -639,6 +1154,32 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.alarm-detail__notification-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.alarm-detail__notification-summary > div {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.alarm-detail__notification-summary span {
+  display: block;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.alarm-detail__notification-summary strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 20px;
+  color: #0f172a;
 }
 
 .alarm-detail__history-item {
@@ -658,5 +1199,38 @@ onMounted(() => {
   margin-top: 8px;
   font-size: 12px;
   color: #64748b;
+}
+
+.alarm-detail__history-actions {
+  margin-top: 10px;
+}
+
+.alarm-detail__evidence-form {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.alarm-detail__evidence-toolbar {
+  display: grid;
+  grid-template-columns: minmax(130px, 180px) minmax(220px, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  margin: 12px 0;
+}
+
+.alarm-detail__evidence-count {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.alarm-detail__evidence-uri,
+.alarm-detail__evidence-note {
+  grid-column: 1 / -1;
+}
+
+.alarm-detail__evidence-form .el-button {
+  width: fit-content;
 }
 </style>

@@ -19,6 +19,31 @@ from scripts.apply_camera_scene_template import (
 )
 
 
+def _restore_water_leak_roi_payload(roi: Dict[str, Any]) -> Dict[str, Any]:
+    """Flatten persisted CameraROI fields back into the water-leak API payload."""
+    config = dict(roi.get("config") or {})
+    payload = {
+        "id": str(roi.get("id", "") or ""),
+        "name": str(roi.get("name", "") or ""),
+        "x": int(roi.get("x", 0) or 0),
+        "y": int(roi.get("y", 0) or 0),
+        "width": int(roi.get("width", 0) or 0),
+        "height": int(roi.get("height", 0) or 0),
+        "enabled": bool(roi.get("enabled", True)),
+        "diff_threshold": config.get("diff_threshold"),
+        "change_ratio_threshold": config.get("change_ratio_threshold"),
+        "alarm_severity": config.get("alarm_severity"),
+    }
+    payload.update({
+        key: value
+        for key, value in config.items()
+        if str(key).startswith("baseline_") and value not in (None, "")
+    })
+    if payload.get("baseline_image_path"):
+        payload["restore_baseline_metadata"] = True
+    return {key: value for key, value in payload.items() if value is not None}
+
+
 def load_camera_backup(path: str | Path) -> Dict[str, Any]:
     file_path = Path(path).resolve()
     payload = _read_json(file_path, dict, "camera backup")
@@ -47,6 +72,11 @@ def restore_camera_from_backup(
     restored_indicators = [dict(item) for item in (backup_camera.get("indicators") or []) if isinstance(item, dict)]
     restored_meters = [dict(item) for item in (backup_camera.get("meters") or []) if isinstance(item, dict)]
     restored_switches = [dict(item) for item in (backup_camera.get("switches") or []) if isinstance(item, dict)]
+    restored_water_leak_rois = [
+        _restore_water_leak_roi_payload(item)
+        for item in (backup_camera.get("rois") or [])
+        if isinstance(item, dict) and item.get("type") == "water_leak"
+    ]
 
     summary = {
         "ok": True,
@@ -60,11 +90,13 @@ def restore_camera_from_backup(
             "indicators": 0,
             "meters": 0,
             "switches": 0,
+            "water_leak_rois": 0,
         },
         "counts": {
             "indicators": len(restored_indicators),
             "meters": len(restored_meters),
             "switches": len(restored_switches),
+            "water_leak_rois": len(restored_water_leak_rois),
         },
         "scene": restored_config,
     }
@@ -99,6 +131,13 @@ def restore_camera_from_backup(
         f"/api/cameras/{target_camera_id}/switches",
     )
     summary["restored"]["switches"] = len(restored_switches)
+
+    _require_ok(
+        _request(client, "post", f"/api/cameras/{target_camera_id}/water-leak-rois", json=restored_water_leak_rois),
+        "post",
+        f"/api/cameras/{target_camera_id}/water-leak-rois",
+    )
+    summary["restored"]["water_leak_rois"] = len(restored_water_leak_rois)
     return summary
 
 

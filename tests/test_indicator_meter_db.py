@@ -41,6 +41,17 @@ def test_database_persists_indicator_meter(tmp_path):
             warning_max=90.0,
             needle_hsv_lower=[100, 80, 80],
             needle_hsv_upper=[130, 255, 255],
+            pointer_backend="panel_pointer",
+            panel_detection_profile="upper_vertical",
+            scale_calibration_enabled=True,
+            scale_major_divisions=3,
+            scale_minor_per_major=5,
+            scale_value_per_major=150.0,
+            angle_calibration_points=[
+                {"angle": 180.0, "value": 0.0},
+                {"angle": 120.0, "value": 300.0},
+                {"angle": 90.0, "value": 450.0},
+            ],
         )
     ]
     db.save_camera(cam)
@@ -54,6 +65,17 @@ def test_database_persists_indicator_meter(tmp_path):
     assert loaded.meters[0].warning_max == 90.0
     assert loaded.meters[0].needle_hsv_lower == [100, 80, 80]
     assert loaded.meters[0].needle_hsv_upper == [130, 255, 255]
+    assert loaded.meters[0].pointer_backend == "panel_pointer"
+    assert loaded.meters[0].panel_detection_profile == "upper_vertical"
+    assert loaded.meters[0].scale_calibration_enabled is True
+    assert loaded.meters[0].scale_major_divisions == 3
+    assert loaded.meters[0].scale_minor_per_major == 5
+    assert loaded.meters[0].scale_value_per_major == 150.0
+    assert loaded.meters[0].angle_calibration_points == [
+        {"angle": 180.0, "value": 0.0},
+        {"angle": 120.0, "value": 300.0},
+        {"angle": 90.0, "value": 450.0},
+    ]
 
 
 def test_database_migrates_legacy_camera_table_for_indicator_meter_fields(tmp_path):

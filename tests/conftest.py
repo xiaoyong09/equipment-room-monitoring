@@ -10,7 +10,10 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import main
+from backend.core.test_runtime import configure_test_temp_environment
 from backend.models.config import SystemConfig
+
+configure_test_temp_environment(PROJECT_ROOT)
 
 
 @pytest.fixture
@@ -39,6 +42,7 @@ def test_config(tmp_path, monkeypatch):
     main.alarm_service = None
     main.annotation_service = None
     main.camera_service = None
+    main.audio_source_service = None
     main.sensor_service = None
     main.voice_service = None
     main.push_service = None

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 from datetime import UTC, datetime
 import hashlib
 import json
@@ -11,6 +12,11 @@ from typing import Any, Dict
 import httpx
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from scripts.load_digital_meter_template import get_template_config
+
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "docs" / "pilot-a01-camera-config-patch.json"
 DEFAULT_INDICATORS_PATH = PROJECT_ROOT / "docs" / "pilot-a01-indicators.json"
 DEFAULT_METERS_PATH = PROJECT_ROOT / "docs" / "pilot-a01-meters.json"
@@ -74,6 +80,7 @@ def load_template_bundle(
     indicators_path: str | Path = DEFAULT_INDICATORS_PATH,
     meters_path: str | Path = DEFAULT_METERS_PATH,
     switches_path: str | Path = DEFAULT_SWITCHES_PATH,
+    water_leak_rois_path: str | Path | None = None,
 ) -> Dict[str, Any]:
     config_payload = _read_json(config_path, dict, "config template")
     config = config_payload.get("config")
@@ -83,19 +90,37 @@ def load_template_bundle(
     indicators = _read_json(indicators_path, list, "indicators template")
     meters = _read_json(meters_path, list, "meters template")
     switches = _read_json(switches_path, list, "switches template")
+    water_leak_rois = _read_json(water_leak_rois_path, list, "water leak template") if water_leak_rois_path else []
 
     return {
+        "template_version": str(config_payload.get("template_version") or TEMPLATE_VERSION),
         "config": dict(config),
         "indicators": [dict(item) for item in indicators if isinstance(item, dict)],
-        "meters": [dict(item) for item in meters if isinstance(item, dict)],
+        "meters": [_expand_meter_template(item) for item in meters if isinstance(item, dict)],
         "switches": [dict(item) for item in switches if isinstance(item, dict)],
+        "water_leak_rois": [dict(item) for item in water_leak_rois if isinstance(item, dict)],
+        "water_leak_rois_configured": water_leak_rois_path is not None,
         "paths": {
             "config_path": str(Path(config_path).resolve()),
             "indicators_path": str(Path(indicators_path).resolve()),
             "meters_path": str(Path(meters_path).resolve()),
             "switches_path": str(Path(switches_path).resolve()),
+            "water_leak_rois_path": str(Path(water_leak_rois_path).resolve()) if water_leak_rois_path else "",
         },
     }
+
+
+def _expand_meter_template(item: Dict[str, Any]) -> Dict[str, Any]:
+    meter = dict(item)
+    template_id = str(meter.get("digital_meter_template_id") or "").strip()
+    if not template_id:
+        return meter
+
+    template_config = get_template_config(template_id)
+    expanded = copy.deepcopy(template_config)
+    expanded.update(meter)
+    expanded["digital_meter_template_id"] = template_id
+    return expanded
 
 
 def _add_issue(issues: list[Dict[str, str]], check: str, message_zh: str, message_en: str) -> None:
@@ -276,9 +301,19 @@ def validate_template_bundle(bundle: Dict[str, Any]) -> list[Dict[str, str]]:
     for item in bundle.get("meters") or []:
         meter = dict(item)
         _require_fields(meter, common_roi_fields, "meter", issues)
-        _require_fields(
-            meter,
-            (
+        meter_type = str(meter.get("meter_type") or "").strip().lower()
+        base_meter_fields = ("meter_type", "scale_min", "scale_max", "unit")
+        if meter_type == "digital":
+            base_meter_fields = ("meter_type", "unit")
+            if "sub_displays" in meter and not isinstance(meter.get("sub_displays"), list):
+                _add_issue(
+                    issues,
+                    "meter.sub_displays",
+                    f"meter '{str(meter.get('id') or '<missing-id>')}' 的 sub_displays 必须是数组。",
+                    f"meter '{str(meter.get('id') or '<missing-id>')}' sub_displays must be a list.",
+                )
+        else:
+            base_meter_fields = (
                 "meter_type",
                 "scale_min",
                 "scale_max",
@@ -289,12 +324,11 @@ def validate_template_bundle(bundle: Dict[str, Any]) -> list[Dict[str, str]]:
                 "angle_max",
                 "needle_hsv_lower",
                 "needle_hsv_upper",
-            ),
-            "meter",
-            issues,
-        )
+            )
+        _require_fields(meter, base_meter_fields, "meter", issues)
         _validate_roi_dimensions(meter, "meter", issues)
-        _validate_meter_hsv_pair(meter, issues)
+        if meter_type != "digital":
+            _validate_meter_hsv_pair(meter, issues)
 
     for item in bundle.get("switches") or []:
         switch = dict(item)
@@ -302,6 +336,16 @@ def validate_template_bundle(bundle: Dict[str, Any]) -> list[Dict[str, str]]:
         _require_fields(switch, ("switch_type", "detect_mode", "states", "normal_state"), "switch", issues)
         _validate_roi_dimensions(switch, "switch", issues)
         _validate_switch_states(switch, issues)
+
+    for item in bundle.get("water_leak_rois") or []:
+        water_leak = dict(item)
+        _require_fields(
+            water_leak,
+            common_roi_fields + ("diff_threshold", "change_ratio_threshold", "alarm_severity"),
+            "water_leak",
+            issues,
+        )
+        _validate_roi_dimensions(water_leak, "water_leak", issues)
     return issues
 
 
@@ -310,16 +354,18 @@ def _bundle_counts(bundle: Dict[str, Any]) -> Dict[str, int]:
         "indicators": len(bundle.get("indicators") or []),
         "meters": len(bundle.get("meters") or []),
         "switches": len(bundle.get("switches") or []),
+        "water_leak_rois": len(bundle.get("water_leak_rois") or []),
     }
 
 
 def build_template_hash(bundle: Dict[str, Any]) -> str:
     payload = {
-        "version": TEMPLATE_VERSION,
+        "version": bundle.get("template_version") or TEMPLATE_VERSION,
         "config": bundle.get("config") or {},
         "indicators": bundle.get("indicators") or [],
         "meters": bundle.get("meters") or [],
         "switches": bundle.get("switches") or [],
+        "water_leak_rois": bundle.get("water_leak_rois") or [],
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
@@ -329,7 +375,7 @@ def build_template_validation(bundle: Dict[str, Any]) -> Dict[str, Any]:
     issues = validate_template_bundle(bundle)
     return {
         "ok": not issues,
-        "template_version": TEMPLATE_VERSION,
+        "template_version": bundle.get("template_version") or TEMPLATE_VERSION,
         "template_hash": build_template_hash(bundle),
         "counts": _bundle_counts(bundle),
         "issues": issues,
@@ -410,6 +456,8 @@ def apply_scene_template(
             "indicators": 0,
             "meters": 0,
             "switches": 0,
+            "water_leak_rois": 0,
+            "water_leak_rois_applied": False,
         },
         "scene": dict(bundle.get("config") or {}),
         "backup": {
@@ -457,6 +505,15 @@ def apply_scene_template(
         f"/api/cameras/{camera_id}/switches",
     )
     summary["applied"]["switches"] = len(bundle["switches"])
+
+    if bundle.get("water_leak_rois_configured"):
+        _require_ok(
+            _request(client, "post", f"/api/cameras/{camera_id}/water-leak-rois", json=bundle["water_leak_rois"]),
+            "post",
+            f"/api/cameras/{camera_id}/water-leak-rois",
+        )
+        summary["applied"]["water_leak_rois"] = len(bundle["water_leak_rois"])
+        summary["applied"]["water_leak_rois_applied"] = True
     return summary
 
 
@@ -470,6 +527,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--indicators-path", default=str(DEFAULT_INDICATORS_PATH))
     parser.add_argument("--meters-path", default=str(DEFAULT_METERS_PATH))
     parser.add_argument("--switches-path", default=str(DEFAULT_SWITCHES_PATH))
+    parser.add_argument("--water-leak-rois-path", default="")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--validate-only", action="store_true", help="Validate template files without contacting the API.")
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
@@ -484,8 +542,9 @@ def main(argv: list[str] | None = None) -> int:
         bundle = load_template_bundle(
             config_path=args.config_path,
             indicators_path=args.indicators_path,
-            meters_path=args.meters_path,
-            switches_path=args.switches_path,
+        meters_path=args.meters_path,
+        switches_path=args.switches_path,
+        water_leak_rois_path=args.water_leak_rois_path or None,
         )
         if args.validate_only:
             summary = build_validation_summary(bundle)

@@ -57,6 +57,24 @@ class WorkOrderService:
         self.db.save_work_order(work_order)
         return work_order
 
+    def reassign_for_alarm(
+        self,
+        alarm,
+        assignee_id: str,
+        assignee_name: str = "",
+        assigned_by: str = "",
+        due_minutes: int = 30,
+    ) -> WorkOrder:
+        work_order = self.ensure_for_alarm(alarm, contacts=[{"id": assignee_id, "name": assignee_name}] if assignee_id else [])
+        work_order.assignee_id = str(assignee_id or "")
+        work_order.assignee_name = str(assignee_name or "")
+        work_order.assigned_by = str(assigned_by or work_order.assigned_by or "system")
+        due_base = alarm.occurred_at if isinstance(alarm.occurred_at, datetime) else datetime.now()
+        work_order.due_at = due_base + timedelta(minutes=max(1, int(due_minutes or 1)))
+        work_order.updated_at = datetime.now()
+        self.db.save_work_order(work_order)
+        return work_order
+
     def sync_for_alarm(self, alarm) -> Optional[WorkOrder]:
         work_order = self.db.get_work_order_by_alarm(alarm.id)
         if not work_order:

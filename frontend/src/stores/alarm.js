@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { alarmApi } from '@/utils/api'
+import { alarmApi } from '@/api'
 
 export const useAlarmStore = defineStore('alarm', () => {
   const alarms = ref([])
@@ -8,6 +8,7 @@ export const useAlarmStore = defineStore('alarm', () => {
   const pendingAlarms = ref([])
   const loading = ref(false)
   const stats = ref(null)
+  const slaSummary = ref(null)
   const total = ref(0)
 
   function normalizeAlarmResponse(response) {
@@ -179,6 +180,26 @@ export const useAlarmStore = defineStore('alarm', () => {
     }
   }
 
+  async function escalateAlarm(id, data) {
+    try {
+      const response = await alarmApi.escalate(id, data)
+      const alarm = alarms.value.find(item => item.id === id)
+      if (alarm) {
+        alarm.handler = response?.assignee_id || alarm.handler
+        alarm.workflow = {
+          ...(alarm.workflow || {}),
+          assigned_to: response?.assignee_id || alarm.workflow?.assigned_to || '',
+          assigned_by: data.assigned_by || alarm.workflow?.assigned_by || '',
+          due_at: alarm.workflow?.due_at || null,
+          is_overdue: false
+        }
+      }
+    } catch (error) {
+      console.error('升级报警失败:', error)
+      throw error
+    }
+  }
+
   async function applyNoteTemplate(id, data) {
     try {
       await alarmApi.applyNoteTemplate(id, data)
@@ -196,11 +217,52 @@ export const useAlarmStore = defineStore('alarm', () => {
     }
   }
 
+  async function reviewAlarm(id, data) {
+    try {
+      const response = await alarmApi.review(id, data)
+      const classification = response?.classification || data.classification || 'false_positive'
+      const alarm = alarms.value.find(item => item.id === id)
+      if (alarm) {
+        if (classification === 'false_positive') {
+          alarm.status = 'resolved'
+        }
+        alarm.handler = data.reviewer || alarm.handler
+        alarm.handle_note = data.note || alarm.handle_note
+        alarm.workflow = {
+          ...(alarm.workflow || {}),
+          review: {
+            classification,
+            reviewer: data.reviewer || '',
+            reason: data.reason || '',
+            note: data.note || '',
+            reviewed_at: new Date().toISOString()
+          },
+          false_positive: classification === 'false_positive'
+        }
+      }
+      if (classification === 'false_positive') {
+        removeAlarm(activeAlarms.value, id)
+        removeAlarm(pendingAlarms.value, id)
+      }
+    } catch (error) {
+      console.error('误报标记失败:', error)
+      throw error
+    }
+  }
+
   async function fetchStats(days = 30) {
     try {
       stats.value = await alarmApi.getStats(days)
     } catch (error) {
       console.error('获取报警统计失败:', error)
+    }
+  }
+
+  async function fetchSlaSummary(params = {}) {
+    try {
+      slaSummary.value = await alarmApi.getSlaSummary(params)
+    } catch (error) {
+      console.error('Failed to fetch alarm SLA summary:', error)
     }
   }
 
@@ -222,6 +284,7 @@ export const useAlarmStore = defineStore('alarm', () => {
     pendingAlarms,
     loading,
     stats,
+    slaSummary,
     total,
     fetchAlarms,
     fetchActiveAlarms,
@@ -231,8 +294,11 @@ export const useAlarmStore = defineStore('alarm', () => {
     closeAlarm,
     ignoreAlarm,
     assignAlarm,
+    escalateAlarm,
     applyNoteTemplate,
+    reviewAlarm,
     fetchStats,
+    fetchSlaSummary,
     addAlarm,
     applyRealtimeEvent
   }

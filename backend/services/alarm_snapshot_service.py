@@ -16,11 +16,19 @@ class AlarmSnapshotService:
         if base_dir is not None:
             self.base_dir = Path(base_dir)
 
+    @staticmethod
+    def _resolve_camera_id(alarm) -> str:
+        if getattr(alarm, "source_type", "") == "camera" and getattr(alarm, "source_id", ""):
+            return str(getattr(alarm, "source_id", ""))
+        data = getattr(alarm, "data", {}) if isinstance(getattr(alarm, "data", {}), dict) else {}
+        return str(data.get("linked_camera_id") or data.get("camera_id") or "").strip()
+
     def capture_for_alarm(self, alarm, camera_service) -> Dict[str, str]:
-        if getattr(alarm, "source_type", "") != "camera" or not getattr(alarm, "source_id", ""):
+        camera_id = self._resolve_camera_id(alarm)
+        if not camera_id:
             return {"status": "not_camera", "snapshot_path": "", "error": ""}
 
-        snapshot = camera_service.capture_snapshot(alarm.source_id) if camera_service else None
+        snapshot = camera_service.capture_snapshot(camera_id) if camera_service else None
         if not snapshot:
             return {"status": "snapshot_unavailable", "snapshot_path": "", "error": "snapshot_unavailable"}
 

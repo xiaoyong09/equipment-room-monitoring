@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -31,36 +32,50 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _download_wheelhouse(project_root: Path, python_exe: str, wheelhouse_root: Path, include_onnx_requirements: bool) -> None:
     wheelhouse_root.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            python_exe,
-            "-m",
-            "pip",
-            "download",
-            "-r",
-            str(project_root / "requirements.txt"),
-            "-d",
-            str(wheelhouse_root),
-        ],
-        cwd=str(project_root),
-        check=True,
-    )
-    requirements_onnx = project_root / "requirements-onnx.txt"
-    if include_onnx_requirements and requirements_onnx.exists():
+    download_temp_root = wheelhouse_root.parent / ".pip-temp"
+    download_temp_root.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["TMP"] = str(download_temp_root)
+    env["TEMP"] = str(download_temp_root)
+    env["PIP_NO_CACHE_DIR"] = "1"
+
+    try:
         subprocess.run(
             [
                 python_exe,
                 "-m",
                 "pip",
                 "download",
+                "--no-cache-dir",
                 "-r",
-                str(requirements_onnx),
+                str(project_root / "requirements.txt"),
                 "-d",
                 str(wheelhouse_root),
             ],
             cwd=str(project_root),
             check=True,
+            env=env,
         )
+        requirements_onnx = project_root / "requirements-onnx.txt"
+        if include_onnx_requirements and requirements_onnx.exists():
+            subprocess.run(
+                [
+                    python_exe,
+                    "-m",
+                    "pip",
+                    "download",
+                    "--no-cache-dir",
+                    "-r",
+                    str(requirements_onnx),
+                    "-d",
+                    str(wheelhouse_root),
+                ],
+                cwd=str(project_root),
+                check=True,
+                env=env,
+            )
+    finally:
+        shutil.rmtree(download_temp_root, ignore_errors=True)
 
 
 def main() -> int:
@@ -73,6 +88,9 @@ def main() -> int:
     wheelhouse_root = Path(args.wheelhouse_root).resolve() if args.wheelhouse_root else None
 
     try:
+        if args.skip_dependency_install and not args.python_runtime_root:
+            parser.error("--skip-dependency-install requires --python-runtime-root")
+
         if not args.skip_dependency_install and wheelhouse_root is None:
             temporary_wheelhouse = output_root / "_wheelhouse-staging"
             if temporary_wheelhouse.exists():
@@ -106,7 +124,7 @@ def main() -> int:
                     **result,
                     "archive_path": archive_path,
                 },
-                ensure_ascii=False,
+                ensure_ascii=True,
                 indent=2,
             )
         )

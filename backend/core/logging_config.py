@@ -2,13 +2,26 @@
 Logging helpers for delivery deployments.
 """
 
+import json
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Tuple
 
 
-_ACTIVE_SIGNATURE: Tuple[str, str, int, int] | None = None
+_ACTIVE_SIGNATURE: tuple[str, str, int, int, bool] | None = None
+
+
+class StructuredLogFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        payload = {
+            "timestamp": self.formatTime(record, "%Y-%m-%dT%H:%M:%S"),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        return json.dumps(payload, ensure_ascii=False)
 
 
 def configure_application_logging(
@@ -16,6 +29,7 @@ def configure_application_logging(
     level: str = "INFO",
     max_mb: int = 10,
     backup_count: int = 10,
+    structured: bool = False,
 ) -> Path:
     global _ACTIVE_SIGNATURE
 
@@ -23,11 +37,13 @@ def configure_application_logging(
     normalized_level = str(level or "INFO").upper()
     normalized_max_mb = max(1, int(max_mb or 10))
     normalized_backup_count = max(1, int(backup_count or 10))
+    normalized_structured = bool(structured)
     signature = (
         str(resolved_log_dir),
         normalized_level,
         normalized_max_mb,
         normalized_backup_count,
+        normalized_structured,
     )
 
     if _ACTIVE_SIGNATURE == signature:
@@ -35,7 +51,7 @@ def configure_application_logging(
 
     resolved_log_dir.mkdir(parents=True, exist_ok=True)
 
-    formatter = logging.Formatter(
+    formatter = StructuredLogFormatter() if normalized_structured else logging.Formatter(
         "%(asctime)s %(levelname)s [%(name)s] %(message)s"
     )
 

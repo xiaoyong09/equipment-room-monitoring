@@ -41,6 +41,42 @@ def test_roi_preview_updates_runtime_without_persisting_camera():
         assert fake_processor.updated[-1]["meters"][0]["id"] == "m1"
 
 
+def test_roi_preview_requires_rtsp_url():
+    with tempfile.TemporaryDirectory() as temp_dir:
+        db = DatabaseService(f"{temp_dir}/monitor.db")
+        alarm_service = AlarmService(db)
+        camera_service = CameraService(db, alarm_service, system_config=SystemConfig())
+
+        camera = camera_service.create_camera(name="cam", ip="1.1.1.1", rtsp_url="rtsp://1.1.1.1/live")
+        camera.rtsp_url = ""
+        camera_service.update_camera(camera)
+
+        try:
+            camera_service.start_roi_preview(
+                camera.id,
+                indicators=[{"id": "i1", "name": "Indicator 1", "x": 1, "y": 2, "width": 3, "height": 4}],
+                meters=[],
+            )
+            assert False, "start_roi_preview should reject cameras without rtsp_url"
+        except ValueError as exc:
+            assert str(exc) == "camera rtsp_url is empty"
+
+
+def test_roi_preview_requires_any_roi_payload():
+    with tempfile.TemporaryDirectory() as temp_dir:
+        db = DatabaseService(f"{temp_dir}/monitor.db")
+        alarm_service = AlarmService(db)
+        camera_service = CameraService(db, alarm_service, system_config=SystemConfig())
+
+        camera = camera_service.create_camera(name="cam", ip="1.1.1.1", rtsp_url="rtsp://1.1.1.1/live")
+
+        try:
+            camera_service.start_roi_preview(camera.id, indicators=[], meters=[])
+            assert False, "start_roi_preview should reject empty payload"
+        except ValueError as exc:
+            assert str(exc) == "no roi payload provided for preview"
+
+
 def test_roi_preview_updates_runtime_with_water_leak_rois_without_persisting_camera():
     with tempfile.TemporaryDirectory() as temp_dir:
         db = DatabaseService(f"{temp_dir}/monitor.db")

@@ -3,8 +3,14 @@ import json
 from fastapi.testclient import TestClient
 
 import main
-from backend.core.security import DEFAULT_SESSION_SECRET, hash_password
+from backend.core.security import DEFAULT_SESSION_SECRET, hash_password, is_secure_session_secret
 from backend.models.config import SystemConfig
+
+
+def test_session_secret_validation_rejects_known_delivery_placeholders():
+    assert is_secure_session_secret("ready-session-secret") is True
+    assert is_secure_session_secret(DEFAULT_SESSION_SECRET) is False
+    assert is_secure_session_secret("test-session-secret-123") is False
 
 
 def test_cors_preflight_allows_only_configured_origins(tmp_path, monkeypatch):

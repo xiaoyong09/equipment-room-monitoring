@@ -2,8 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  DEFAULT_FIRE_SMOKE_LABELS,
+  buildAnnotationProjectPayload,
   buildAnnotationReviewPayload,
+  buildCaptureSamplePayload,
+  buildDatasetExportSummary,
+  buildDefaultFireSmokeProjectDraft,
   filterAnnotationItems,
+  getAnnotationStatusText,
+  getVisualLabelText,
   normalizeAnnotationItem
 } from './annotationWorkspace.js'
 
@@ -56,4 +63,78 @@ test('filterAnnotationItems narrows the queue by project and status', () => {
     filterAnnotationItems(items, { projectId: '', status: 'queued' }).map(item => item.id),
     ['1', '3']
   )
+})
+
+test('buildDefaultFireSmokeProjectDraft prepares a dated fire/smoke project', () => {
+  const draft = buildDefaultFireSmokeProjectDraft(new Date(2026, 4, 5, 8, 9, 10))
+
+  assert.equal(draft.name, '火灾/烟雾现场样本 20260505')
+  assert.equal(draft.description, '现场采集的火灾与烟雾验证样本。')
+  assert.deepEqual(draft.labels, DEFAULT_FIRE_SMOKE_LABELS)
+})
+
+test('buildAnnotationProjectPayload trims text and canonicalizes labels', () => {
+  const payload = buildAnnotationProjectPayload({
+    name: '  Fire smoke pilot  ',
+    description: '  first site pass  ',
+    labels: [' smoke ', 'fire', 'water', 'smoke', 'unknown', '']
+  })
+
+  assert.deepEqual(payload, {
+    name: 'Fire smoke pilot',
+    description: 'first site pass',
+    labels: ['smoke', 'fire', 'water_leak']
+  })
+})
+
+test('buildAnnotationProjectPayload requires name and labels', () => {
+  assert.throws(
+    () => buildAnnotationProjectPayload({ name: '', labels: ['fire'] }),
+    /项目名称不能为空/
+  )
+  assert.throws(
+    () => buildAnnotationProjectPayload({ name: 'Fire smoke pilot', labels: [] }),
+    /至少选择一个标签/
+  )
+})
+
+test('buildCaptureSamplePayload requires a project and creates a timestamped jpeg name', () => {
+  const payload = buildCaptureSamplePayload({
+    projectId: ' project-1 ',
+    cameraId: 'Camera A/01',
+    filenamePrefix: ' Room 1 fire smoke ',
+    capturedAt: new Date(2026, 4, 5, 8, 9, 10)
+  })
+
+  assert.deepEqual(payload, {
+    project_id: 'project-1',
+    filename: 'Room-1-fire-smoke-20260505-080910.jpg'
+  })
+  assert.throws(
+    () => buildCaptureSamplePayload({ projectId: '', cameraId: 'cam-1' }),
+    /请先选择标注项目/
+  )
+})
+
+test('buildDatasetExportSummary surfaces training paths for the operator', () => {
+  const summary = buildDatasetExportSummary({
+    exported_count: 7,
+    labels: ['fire', 'smoke'],
+    dataset_root: 'C:/datasets/fire-smoke',
+    data_yaml: 'C:/datasets/fire-smoke/data.yaml'
+  })
+
+  assert.equal(summary.message, '已导出 7 个已复核样本。')
+  assert.equal(summary.detail, 'data.yaml：C:/datasets/fire-smoke/data.yaml')
+  assert.equal(summary.datasetRoot, 'C:/datasets/fire-smoke')
+  assert.equal(summary.labelsText, '火灾, 烟雾')
+})
+
+test('annotation display helpers keep technical values but show Chinese text', () => {
+  assert.equal(getVisualLabelText('fire'), '火灾')
+  assert.equal(getVisualLabelText('water_leak'), '积水')
+  assert.equal(getVisualLabelText('unknown'), 'unknown')
+  assert.equal(getAnnotationStatusText('queued'), '待复核')
+  assert.equal(getAnnotationStatusText('reviewed'), '已复核')
+  assert.equal(getAnnotationStatusText('skipped'), '已跳过')
 })

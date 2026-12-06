@@ -2,13 +2,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import main
-from backend.models.alarm import AlarmType
+from backend.models.alarm import AlarmStatus, AlarmType
 from backend.models.camera import Camera, CameraROI, CameraStatus
 from backend.models.config import SystemConfig
 from backend.models.sensor import SensorStatus, SensorType
 from backend.services.alarm_service import AlarmService
 from backend.services.camera_service import CameraService
 from backend.services.database import DatabaseService
+from backend.services.gateway_service import GatewayService
 from backend.services.operations_service import OperationsService
 from backend.services.sensor_service import SensorService
 from tests.conftest import wait_for
@@ -174,6 +175,182 @@ def test_operations_service_creates_offline_and_system_alarms(tmp_path):
     alarm_service.stop()
 
 
+def test_operations_cycle_runs_health_checks_when_gateway_polling_raises(tmp_path, monkeypatch):
+    db = DatabaseService(str(tmp_path / "monitor.db"))
+    alarm_service = AlarmService(db)
+    config = SystemConfig(backup_path=str(tmp_path / "backups"), enable_voice=False, enable_push=False)
+    camera_service = CameraService(db, alarm_service, system_config=config)
+    sensor_service = SensorService(db, alarm_service, system_config=config)
+
+    class FailingGatewayService:
+        def poll_due_gateways(self):
+            raise TimeoutError("one gateway timed out")
+
+    service = OperationsService(
+        db=db,
+        alarm_service=alarm_service,
+        camera_service=camera_service,
+        sensor_service=sensor_service,
+        gateway_service=FailingGatewayService(),
+        system_config=config,
+    )
+    calls = []
+    monkeypatch.setattr(service, "run_checks", lambda: calls.append("checked") or 0)
+
+    service._run_cycle()
+
+    assert calls == ["checked"]
+
+
+def test_operations_service_deduplicates_and_resolves_sensor_offline_alarm(tmp_path):
+    db = DatabaseService(str(tmp_path / "monitor.db"))
+    alarm_service = AlarmService(db)
+    alarm_service.start()
+    config = SystemConfig(
+        db_path=str(tmp_path / "monitor.db"),
+        model_path=str(tmp_path / "model.pt"),
+        sensor_offline_after_seconds=1,
+        alarm_cooldown=0,
+        disk_free_warning_gb=-1.0,
+        enable_voice=False,
+        enable_push=False,
+    )
+    Path(config.model_path).write_bytes(b"model")
+    camera_service = CameraService(db, alarm_service, system_config=config)
+    sensor_service = SensorService(db, alarm_service, system_config=config)
+    sensor = sensor_service.create_sensor(
+        name="recovering-sensor",
+        sensor_type=SensorType.TEMPERATURE,
+        device_serial="RECOVERING-001",
+        unit="C",
+    )
+    sensor.last_value_time = datetime.now() - timedelta(seconds=10)
+    sensor.status = SensorStatus.ONLINE
+    db.save_sensor(sensor)
+    service = OperationsService(
+        db=db,
+        alarm_service=alarm_service,
+        camera_service=camera_service,
+        sensor_service=sensor_service,
+        system_config=config,
+        service_started_at=datetime.now() - timedelta(minutes=10),
+    )
+
+    service.run_checks()
+    assert wait_for(lambda: len([item for item in db.get_alarms(limit=20) if item.alarm_type == AlarmType.SENSOR_OFFLINE]) == 1)
+    service.run_checks()
+    assert wait_for(lambda: len([item for item in db.get_alarms(limit=20) if item.alarm_type == AlarmType.SENSOR_OFFLINE]) == 1)
+
+    sensor_service.report_value(sensor.id, 22.0)
+    service.run_checks()
+
+    assert wait_for(
+        lambda: all(
+            item.status == AlarmStatus.RESOLVED
+            for item in db.get_alarms(limit=20)
+            if item.alarm_type == AlarmType.SENSOR_OFFLINE
+        )
+    )
+    alarm_service.stop()
+
+
+def test_operations_service_deduplicates_unresolved_service_anomaly_alarms(tmp_path):
+    db_path = tmp_path / "monitor.db"
+    model_path = tmp_path / "missing-model.pt"
+    db = DatabaseService(str(db_path))
+    alarm_service = AlarmService(db)
+    alarm_service.start()
+    config = SystemConfig(
+        db_path=str(db_path),
+        model_path=str(model_path),
+        use_gpu=False,
+        enable_voice=False,
+        enable_push=False,
+        alarm_cooldown=0,
+        disk_free_warning_gb=-1.0,
+    )
+    camera_service = CameraService(db, alarm_service, system_config=config)
+    sensor_service = SensorService(db, alarm_service, system_config=config)
+    service = OperationsService(
+        db=db,
+        alarm_service=alarm_service,
+        camera_service=camera_service,
+        sensor_service=sensor_service,
+        system_config=config,
+        service_started_at=datetime.now() - timedelta(minutes=10),
+    )
+
+    assert service.run_checks() >= 1
+    assert wait_for(lambda: len([alarm for alarm in db.get_alarms(limit=20) if alarm.alarm_type == AlarmType.SERVICE_ANOMALY]) == 1)
+
+    assert service.run_checks() >= 0
+    assert wait_for(lambda: len([alarm for alarm in db.get_alarms(limit=20) if alarm.alarm_type == AlarmType.SERVICE_ANOMALY]) == 1)
+
+    alarms = [alarm for alarm in db.get_alarms(limit=20) if alarm.alarm_type == AlarmType.SERVICE_ANOMALY]
+    assert len(alarms) == 1
+
+    alarm_service.stop()
+
+
+def test_operations_overview_does_not_mark_heartbeat_only_sensor_as_offline_risk(tmp_path):
+    db_path = tmp_path / "monitor.db"
+    model_path = tmp_path / "model.pt"
+    model_path.write_bytes(b"model")
+
+    db = DatabaseService(str(db_path))
+    alarm_service = AlarmService(db)
+    config = SystemConfig(
+        db_path=str(db_path),
+        model_path=str(model_path),
+        use_gpu=False,
+        enable_voice=False,
+        enable_push=False,
+        sensor_offline_after_seconds=300,
+        gateway_offline_after_seconds=300,
+    )
+    sensor_service = SensorService(db, alarm_service, system_config=config)
+    gateway_service = GatewayService(db, sensor_service=sensor_service, system_config=config)
+
+    gateway = gateway_service.create_gateway(
+        name="gw-heartbeat-only",
+        device_type="modbus",
+        protocol_type="modbus-tcp",
+        ip="192.168.1.41",
+        room="A01",
+    )
+    gateway.status = "online"
+    gateway.last_seen = datetime.now()
+    gateway.last_poll_at = datetime.now()
+    gateway.last_poll_status = "warning"
+    gateway.last_poll_message = "Processed 0 sensor reports."
+    db.save_gateway(gateway)
+
+    sensor = sensor_service.create_sensor(
+        name="temp-heartbeat-only",
+        sensor_type=SensorType.TEMPERATURE,
+        device_serial="TEMP-HEARTBEAT-ONLY",
+        room="A01",
+        location="rack-3",
+        unit="C",
+        gateway_id=gateway.id,
+    )
+
+    service = OperationsService(
+        db=db,
+        alarm_service=alarm_service,
+        camera_service=CameraService(db, alarm_service, system_config=config),
+        sensor_service=sensor_service,
+        gateway_service=gateway_service,
+        system_config=config,
+    )
+
+    overview = service.build_overview()
+    sensor_entry = next(item for item in overview["sensors"] if item["id"] == sensor.id)
+
+    assert sensor_entry["is_offline_risk"] is False
+    assert sensor_entry["offline_risk_code"] == "commissioning"
+
+
 def test_operations_overview_endpoint_returns_payload(client):
     response = client.get("/api/operations/overview")
     assert response.status_code == 200
@@ -283,7 +460,7 @@ def test_water_acceptance_overview_prefers_file_missing_baseline_for_remediation
         "roi_name": "Drain File Missing",
         "roi_type": "water_leak",
         "issue_code": "baseline_file_missing",
-        "issue_label": "Baseline file missing",
+        "issue_label": "基线文件缺失",
         "room_name": "pump-room-a",
     }
     assert room_entry["remediation_targets"] == [
@@ -294,7 +471,7 @@ def test_water_acceptance_overview_prefers_file_missing_baseline_for_remediation
             "roi_name": "Drain File Missing",
             "roi_type": "water_leak",
             "issue_code": "baseline_file_missing",
-            "issue_label": "Baseline file missing",
+            "issue_label": "基线文件缺失",
             "room_name": "pump-room-a",
         },
         {
@@ -304,7 +481,7 @@ def test_water_acceptance_overview_prefers_file_missing_baseline_for_remediation
             "roi_name": "Drain Missing",
             "roi_type": "water_leak",
             "issue_code": "baseline_missing",
-            "issue_label": "Baseline missing",
+            "issue_label": "待采集基线",
             "room_name": "pump-room-a",
         },
         {
@@ -314,7 +491,7 @@ def test_water_acceptance_overview_prefers_file_missing_baseline_for_remediation
             "roi_name": "",
             "roi_type": "water_leak",
             "issue_code": "no_roi",
-            "issue_label": "No water ROI configured",
+            "issue_label": "未配置积水 ROI",
             "room_name": "pump-room-a",
         },
     ]
@@ -449,6 +626,104 @@ def test_water_acceptance_overview_marks_report_refresh_needed_after_room_activi
     assert room_entry["report_needs_refresh"] is True
     assert room_entry["latest_room_activity_at"]
     assert room_entry["latest_saved_at"]
+
+
+def test_operations_overview_grants_commissioning_grace_to_new_offline_camera(tmp_path):
+    db_path = tmp_path / "monitor.db"
+    model_path = tmp_path / "model.pt"
+    model_path.write_bytes(b"model")
+
+    db = DatabaseService(str(db_path))
+    alarm_service = AlarmService(db)
+    config = SystemConfig(
+        db_path=str(db_path),
+        model_path=str(model_path),
+        use_gpu=False,
+        enable_voice=False,
+        enable_push=False,
+        camera_offline_after_seconds=5,
+    )
+    camera_service = CameraService(db, alarm_service, system_config=config)
+    sensor_service = SensorService(db, alarm_service, system_config=config)
+
+    camera_service.create_camera(
+        name="cam-commissioning",
+        ip="192.0.2.22",
+        room="A02",
+        location="new-rack",
+        rtsp_url="rtsp://192.0.2.22/live",
+    )
+
+    service = OperationsService(
+        db=db,
+        alarm_service=alarm_service,
+        camera_service=camera_service,
+        sensor_service=sensor_service,
+        system_config=config,
+        service_started_at=datetime.now() - timedelta(minutes=2),
+    )
+
+    overview = service.build_overview()
+
+    assert overview["cameras"][0]["status"] == "offline"
+    assert overview["cameras"][0]["is_offline_risk"] is False
+    assert overview["cameras"][0]["offline_risk_code"] == "commissioning"
+
+
+def test_operations_overview_grants_commissioning_grace_to_heartbeat_gateway_sensor(tmp_path):
+    db_path = tmp_path / "monitor.db"
+    model_path = tmp_path / "model.pt"
+    model_path.write_bytes(b"model")
+
+    db = DatabaseService(str(db_path))
+    alarm_service = AlarmService(db)
+    config = SystemConfig(
+        db_path=str(db_path),
+        model_path=str(model_path),
+        use_gpu=False,
+        enable_voice=False,
+        enable_push=False,
+        sensor_offline_after_seconds=5,
+        gateway_offline_after_seconds=5,
+    )
+    camera_service = CameraService(db, alarm_service, system_config=config)
+    sensor_service = SensorService(db, alarm_service, system_config=config)
+    gateway_service = GatewayService(db, sensor_service=sensor_service, system_config=config)
+
+    gateway = gateway_service.create_gateway(
+        name="field-http-gateway",
+        device_type="lora",
+        protocol_type="http-json",
+        room="A02",
+    )
+    gateway_service.heartbeat(gateway.id)
+    sensor_service.create_sensor(
+        name="temp-commissioning",
+        sensor_type=SensorType.TEMPERATURE,
+        device_serial="TEMP-COMMISSIONING",
+        room="A02",
+        location="rack-1",
+        unit="C",
+        gateway_id=gateway.id,
+    )
+
+    service = OperationsService(
+        db=db,
+        alarm_service=alarm_service,
+        camera_service=camera_service,
+        sensor_service=sensor_service,
+        gateway_service=gateway_service,
+        system_config=config,
+        service_started_at=datetime.now() - timedelta(minutes=2),
+    )
+
+    overview = service.build_overview()
+
+    assert overview["sensors"][0]["status"] == "offline"
+    assert overview["sensors"][0]["is_offline_risk"] is False
+    assert overview["gateways"][0]["is_offline_risk"] is False
+    assert overview["offline_risks"]["sensor_count"] == 0
+    assert overview["offline_risks"]["gateway_count"] == 0
 
 
 def test_operations_overview_includes_camera_offline_risk_reason(tmp_path):

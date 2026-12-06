@@ -1,0 +1,19 @@
+<service>
+  <id>__SERVICE_ID__</id>
+  <name>__SERVICE_NAME__</name>
+  <description>__SERVICE_DESCRIPTION__</description>
+  <executable>__PYTHON_EXE__</executable>
+  <arguments>__WORKER_ENTRY__ --config "__CONFIG_PATH__" --node-id "__NODE_ID__" --poll-seconds __POLL_SECONDS__ --batch-size __BATCH_SIZE__</arguments>
+  <workingdirectory>__WORKING_DIR__</workingdirectory>
+  <startmode>Automatic</startmode>
+  <stoptimeout>20 sec</stoptimeout>
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="30 sec" />
+  <onfailure action="none" />
+  <env name="MONITOR_BACKGROUND_WORKER_MODE" value="1" />
+  <env name="MONITOR_CONFIG_PATH" value="__CONFIG_PATH__" />
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>14</keepFiles>
+  </log>
+</service>

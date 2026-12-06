@@ -38,12 +38,16 @@ logs/
 *.db
 .worktrees/
 .playwright-mcp/
+.codex-smoke-*/
+.codex-install-verify-*/
 backups/
 config/system.json
 secrets/
 deploy/output/
+deploy/staging-delivery/
 output/
 tmp/
+.pytest_tmp/
 
 # Node
 node_modules/
@@ -62,3 +66,23 @@ Thumbs.db
 *.onnx
 assets/models/*.pt
 assets/models/*.onnx
+!/assets/models/yolov8n.pt
+!/assets/models/registry/*/weights/best.pt
+/assets/models/registry/index.local-backup.json
+
+# Local test runs, field recordings and packaged releases
+/.ocr-venv/
+/.playwright-cli/
+/.tmp-*
+/.pytest_cache/
+/frontend/.codex-logs/
+/runs/
+/assets/models/training-runs/
+/deploy/field-test-release-*/
+/deploy/*.zip
+/deploy/*.zip.sha256.txt
+/samples/field-roi/site-*/
+/samples/external-roi-service/site-*/
+/*.png
+/frontend/cabinet-roi-template-smoke.png
+/console-errors.txt

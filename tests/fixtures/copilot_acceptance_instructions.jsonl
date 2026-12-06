@@ -1,0 +1,31 @@
+{"id":"meter_temp_high_001","message":"帮我监测配电房温度表，超过 35 度报警","roi_type":"meter","status":"ready","condition":"value_gt","threshold":35}
+{"id":"meter_temp_high_002","message":"空调机房温度表高于 28℃ 提醒","roi_type":"meter","status":"ready","condition":"value_gt","threshold":28}
+{"id":"meter_pressure_low_001","message":"监控水泵房压力表，低于 0.2MPa 报警","roi_type":"meter","status":"ready","condition":"value_lt","threshold":0.2}
+{"id":"meter_pressure_low_002","message":"消防泵房压力表小于 0.35MPa 严重报警","roi_type":"meter","status":"ready","condition":"value_lt","threshold":0.35}
+{"id":"meter_voltage_high_001","message":"配电柜电压表大于 240V 报警","roi_type":"meter","status":"ready","condition":"value_gt","threshold":240}
+{"id":"meter_current_high_001","message":"设备房电流表超过 80A 通知工程部","roi_type":"meter","status":"ready","condition":"value_gt","threshold":80}
+{"id":"meter_reading_high_001","message":"发电机房仪表读数高于 90 报警","roi_type":"meter","status":"ready","condition":"value_gt","threshold":90}
+{"id":"meter_missing_threshold_001","message":"帮我监测水泵房压力表","roi_type":"meter","status":"needs_input"}
+{"id":"indicator_fault_on_001","message":"配电柜故障指示灯亮起时报警","roi_type":"indicator","status":"ready","condition":"state_is","state":"on"}
+{"id":"indicator_fault_on_002","message":"水泵控制柜报警灯亮就严重报警","roi_type":"indicator","status":"ready","condition":"state_is","state":"on"}
+{"id":"indicator_power_off_001","message":"电源指示灯熄灭超过 10 秒通知工程部","roi_type":"indicator","status":"ready","condition":"state_is","state":"off","duration_seconds":10}
+{"id":"indicator_run_off_001","message":"运行灯不亮时报警","roi_type":"indicator","status":"ready","condition":"state_is","state":"off"}
+{"id":"indicator_power_on_001","message":"电源灯亮起表示正常，异常时提醒","roi_type":"indicator","status":"ready"}
+{"id":"indicator_generic_001","message":"设备房指示灯灭了报警","roi_type":"indicator","status":"ready","condition":"state_is","state":"off"}
+{"id":"switch_auto_001","message":"水泵控制柜手自动开关必须保持自动状态","roi_type":"switch","status":"ready","condition":"state_not","state":"auto"}
+{"id":"switch_auto_002","message":"消防泵房手自动旋钮不在自动就报警","roi_type":"switch","status":"ready","condition":"state_not","state":"auto"}
+{"id":"switch_breaker_001","message":"配电房空开必须保持合闸状态","roi_type":"switch","status":"ready","condition":"state_not","state":"on"}
+{"id":"switch_knob_001","message":"发电机房旋钮开关异常时提醒","roi_type":"switch","status":"ready"}
+{"id":"switch_generic_001","message":"设备房开关状态不正常时报警","roi_type":"switch","status":"ready"}
+{"id":"water_wet_001","message":"发现水泵房地面积水超过 10 秒严重报警","roi_type":"water_leak","status":"ready","condition":"state_is","state":"wet","duration_seconds":10}
+{"id":"water_wet_002","message":"电梯机房漏水立即报警","roi_type":"water_leak","status":"ready","condition":"state_is","state":"wet"}
+{"id":"water_wet_003","message":"空调机房渗水超过 1 分钟通知工程部","roi_type":"water_leak","status":"ready","condition":"state_is","state":"wet","duration_seconds":60}
+{"id":"water_dry_001","message":"水泵房地面必须保持干燥","roi_type":"water_leak","status":"ready","condition":"state_not","state":"dry"}
+{"id":"water_wet_004","message":"设备房水浸时严重报警","roi_type":"water_leak","status":"ready","condition":"state_is","state":"wet"}
+{"id":"water_algorithm_001","message":"帮我生成水泵房漏水识别算法","roi_type":"water_leak","status":"ready","condition":"state_is","state":"wet"}
+{"id":"modify_meter_001","message":"把已有温度表阈值改为 40 度","roi_type":"meter","status":"needs_input"}
+{"id":"modify_indicator_001","message":"调整现有故障指示灯报警规则","roi_type":"indicator","status":"needs_input"}
+{"id":"unknown_001","message":"帮我优化这个摄像头画面","roi_type":"unknown","status":"needs_input"}
+{"id":"unknown_002","message":"生成一份机房巡检报告","roi_type":"unknown","status":"needs_input"}
+{"id":"meter_duration_001","message":"温度表超过 32 度持续 30 秒报警","roi_type":"meter","status":"ready","condition":"value_gt","threshold":32,"duration_seconds":30}
+{"id":"meter_contact_001","message":"电流表大于 60A 发给维修班","roi_type":"meter","status":"ready","condition":"value_gt","threshold":60}

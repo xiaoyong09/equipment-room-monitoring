@@ -1,0 +1,7 @@
+f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36  assets/models/yolov8n.pt
+d61e0b34f5c4256c1250f711cabd868d229489546e8f2c02d12fda9caccebef6  assets/models/registry/fire-smoke-jimei-pilot-v1/weights/best.pt
+8d6d6b26eca2fe5fd795d67e2c9b02f83232f41a14cf295eec314653d43a7da2  assets/models/registry/fire-smoke-hf-v1/weights/best.pt
+f1e99dfac2fa50b48004735f8f3b03f351aea86abdd49d296a5183ba2ba35648  assets/models/registry/fire-smoke-hybrid-r1-v1-cpu/weights/best.pt
+d1e5babccf191aad8b2e40b44109267db0f169a8a7c2d3384811e65fa4e9fa07  assets/models/registry/fire-smoke-hybrid-r2-v1-cpu/weights/best.pt
+934ce1157429d0bb980e744e0f7623c5edd755d65aa171e0b77125989283763c  assets/models/registry/smoke-hybrid-r1-v1-cpu/weights/best.pt
+74a24d1823322476108f982c33389493deb6c330d4f54df703f89d19ae7ef2b7  assets/models/registry/smoke-hybrid-r2-lite-v1-cpu/weights/best.pt

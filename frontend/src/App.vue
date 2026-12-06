@@ -1,5 +1,5 @@
 <template>
-  <router-view v-if="!showShell" />
+  <router-view v-if="!showShell || isBareRoute" />
 
   <el-container v-else class="app-container">
     <el-aside :width="isCollapse ? '72px' : '220px'" class="sidebar">
@@ -8,7 +8,13 @@
         <span v-if="!isCollapse">设备机房监控</span>
       </div>
 
-      <el-menu :default-active="route.path" class="sidebar-menu" router :collapse="isCollapse">
+      <el-menu
+        :default-active="route.path"
+        :default-openeds="defaultOpenedMenus"
+        class="sidebar-menu"
+        router
+        :collapse="isCollapse"
+      >
         <el-menu-item index="/">
           <el-icon><House /></el-icon>
           <span>监控面板</span>
@@ -21,6 +27,32 @@
           <el-icon><DataAnalysis /></el-icon>
           <span>传感器管理</span>
         </el-menu-item>
+        <el-menu-item index="/assets">
+          <el-icon><DataAnalysis /></el-icon>
+          <span>资产台账</span>
+        </el-menu-item>
+        <el-sub-menu index="/ai-tools">
+          <template #title>
+            <el-icon><Monitor /></el-icon>
+            <span>AI工具</span>
+          </template>
+          <el-menu-item index="/ai-tools/copilot-workflows">
+            <el-icon><DataAnalysis /></el-icon>
+            <span>AI Copilot 工作流</span>
+          </el-menu-item>
+          <el-menu-item index="/ai-tools/model-center">
+            <el-icon><DataAnalysis /></el-icon>
+            <span>大模型与推理资源</span>
+          </el-menu-item>
+          <el-menu-item index="/audio-sources">
+            <el-icon><DataAnalysis /></el-icon>
+            <span>声纹监测</span>
+          </el-menu-item>
+          <el-menu-item index="/annotations">
+            <el-icon><DataAnalysis /></el-icon>
+            <span>样本标注工作台</span>
+          </el-menu-item>
+        </el-sub-menu>
         <el-menu-item index="/alarms">
           <el-icon><Bell /></el-icon>
           <span>报警记录</span>
@@ -94,46 +126,47 @@ import {
   ElMain,
   ElMenu,
   ElMenuItem,
+  ElSubMenu,
   ElMessage
 } from 'element-plus'
 import { useAlarmStore } from '@/stores/alarm'
 import { useAuthStore } from '@/stores/auth'
-import { MONITOR_REALTIME_EVENT } from '@/utils/roiRealtime'
+import { AUTH_EXPIRED_EVENT } from '@/utils/api'
+import { createRealtimeConnectionController } from '@/utils/realtimeConnection'
 
 const route = useRoute()
 const router = useRouter()
 const alarmStore = useAlarmStore()
 const authStore = useAuthStore()
 const isCollapse = ref(false)
+const authExpiredNotified = ref(false)
 const pendingAlarmCount = computed(() => alarmStore.pendingAlarms.length)
 const showShell = computed(() => !authStore.authEnabled || authStore.authenticated)
+const isBareRoute = computed(() => Boolean(route.meta.standalone || route.meta.public))
+const defaultOpenedMenus = computed(() => (
+  ['/ai-tools/copilot-workflows', '/ai-tools/model-center', '/audio-sources', '/annotations'].includes(route.path) ? ['/ai-tools'] : []
+))
 const realtimeEnabled = computed(() => authStore.initialized && showShell.value)
 
-let ws = null
-let shouldReconnect = true
+const realtimeConnection = createRealtimeConnectionController({
+  onAlarmEvent: (message) => alarmStore.applyRealtimeEvent(message),
+  onAuthExpired: (event) => handleAuthExpired({ detail: event })
+})
 
-function emitRealtimeMessage(message) {
-  window.dispatchEvent(new CustomEvent(MONITOR_REALTIME_EVENT, { detail: message }))
-}
+function handleAuthExpired() {
+  realtimeConnection.close()
+  authStore.markExpired()
 
-function connectWebSocket() {
-  if (!showShell.value) {
-    return
+  if (!authExpiredNotified.value) {
+    authExpiredNotified.value = true
+    ElMessage.warning('登录已过期，请重新登录。')
   }
 
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  ws = new WebSocket(`${protocol}//${window.location.host}/ws`)
-
-  ws.onmessage = (event) => {
-    const message = JSON.parse(event.data)
-    emitRealtimeMessage(message)
-    alarmStore.applyRealtimeEvent(message)
-  }
-
-  ws.onclose = () => {
-    if (shouldReconnect) {
-      setTimeout(connectWebSocket, 3000)
-    }
+  if (route.path !== '/login') {
+    router.replace({
+      path: '/login',
+      query: { redirect: route.fullPath }
+    })
   }
 }
 
@@ -151,31 +184,26 @@ async function handleCommand(command) {
 }
 
 onMounted(() => {
+  window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired)
   authStore.initialize().catch(() => null)
 })
 
 watch(realtimeEnabled, (visible) => {
-  if (!visible) {
-    shouldReconnect = false
-    if (ws) {
-      ws.close()
-      ws = null
-    }
-    return
+  if (visible) {
+    alarmStore.fetchPendingAlarms()
   }
-
-  shouldReconnect = true
-  alarmStore.fetchPendingAlarms()
-  if (!ws || ws.readyState === WebSocket.CLOSED) {
-    connectWebSocket()
-  }
+  realtimeConnection.setEnabled(visible)
 }, { immediate: true })
 
-onUnmounted(() => {
-  shouldReconnect = false
-  if (ws) {
-    ws.close()
+watch(() => authStore.authenticated, (authenticated) => {
+  if (authenticated) {
+    authExpiredNotified.value = false
   }
+})
+
+onUnmounted(() => {
+  window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired)
+  realtimeConnection.close()
 })
 </script>
 
@@ -207,12 +235,46 @@ onUnmounted(() => {
   background: transparent;
 }
 
+.sidebar-menu :deep(.el-menu) {
+  background: transparent;
+}
+
 .sidebar-menu :deep(.el-menu-item) {
   color: rgba(255, 255, 255, 0.72);
 }
 
+.sidebar-menu :deep(.el-sub-menu__title) {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.sidebar-menu :deep(.el-sub-menu .el-menu) {
+  background: rgba(8, 15, 35, 0.42);
+}
+
+.sidebar-menu :deep(.el-sub-menu .el-menu-item) {
+  color: rgba(255, 255, 255, 0.82);
+  min-width: 0;
+}
+
 .sidebar-menu :deep(.el-menu-item:hover),
-.sidebar-menu :deep(.el-menu-item.is-active) {
+.sidebar-menu :deep(.el-menu-item.is-active),
+.sidebar-menu :deep(.el-sub-menu__title:hover),
+.sidebar-menu :deep(.el-sub-menu.is-active > .el-sub-menu__title) {
+  background: rgba(64, 158, 255, 0.18);
+  color: #fff;
+}
+
+.sidebar-menu :deep(.el-menu--popup) {
+  background: #16213e;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sidebar-menu :deep(.el-menu--popup .el-menu-item) {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.sidebar-menu :deep(.el-menu--popup .el-menu-item:hover),
+.sidebar-menu :deep(.el-menu--popup .el-menu-item.is-active) {
   background: rgba(64, 158, 255, 0.18);
   color: #fff;
 }

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { sensorApi } from '@/utils/api'
+import { sensorApi } from '@/api'
 
 export const useSensorStore = defineStore('sensor', () => {
   const sensors = ref([])

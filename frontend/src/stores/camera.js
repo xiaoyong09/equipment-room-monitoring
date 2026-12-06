@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { cameraApi } from '@/utils/api'
+import { cameraApi } from '@/api'
 
 export const useCameraStore = defineStore('camera', () => {
   const cameras = ref([])

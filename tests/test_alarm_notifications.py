@@ -153,8 +153,9 @@ def test_sensor_alarm_triggers_voice_and_push_notifications(notification_client)
     assert create_response.status_code == 200
     sensor_id = create_response.json()["id"]
 
-    report_response = notification_client.post(f"/api/sensors/{sensor_id}/report", json={"value": 36})
-    assert report_response.status_code == 200
+    for _ in range(3):
+        report_response = notification_client.post(f"/api/sensors/{sensor_id}/report", json={"value": 36})
+        assert report_response.status_code == 200
 
     assert CapturingVoiceService.initialized[-1]["enabled"] is True
     assert CapturingPushService.initialized[-1]["enabled"] is True
@@ -186,8 +187,9 @@ def test_sensor_alarm_dispatches_targeted_webhook_to_matching_contact(notificati
     assert create_response.status_code == 200
     sensor_id = create_response.json()["id"]
 
-    report_response = notification_client.post(f"/api/sensors/{sensor_id}/report", json={"value": 36})
-    assert report_response.status_code == 200
+    for _ in range(3):
+        report_response = notification_client.post(f"/api/sensors/{sensor_id}/report", json={"value": 36})
+        assert report_response.status_code == 200
 
     from tests.conftest import wait_for
 
@@ -205,8 +207,8 @@ def test_camera_alarm_uses_runtime_alarm_cooldown(tmp_path):
         def __init__(self):
             self.calls = []
 
-        def create_alarm(self, alarm, cooldown=60):
-            self.calls.append({"alarm": alarm, "cooldown": cooldown})
+        def create_alarm(self, alarm, cooldown=60, *, dedupe_open=False):
+            self.calls.append({"alarm": alarm, "cooldown": cooldown, "dedupe_open": dedupe_open})
             return True
 
     alarm_service = FakeAlarmService()
@@ -235,6 +237,7 @@ def test_camera_alarm_uses_runtime_alarm_cooldown(tmp_path):
 
     assert len(alarm_service.calls) == 1
     assert alarm_service.calls[0]["cooldown"] == 123
+    assert alarm_service.calls[0]["dedupe_open"] is True
 
 
 def test_sensor_alarm_uses_runtime_alarm_cooldown(tmp_path):
@@ -244,8 +247,8 @@ def test_sensor_alarm_uses_runtime_alarm_cooldown(tmp_path):
         def __init__(self):
             self.calls = []
 
-        def create_alarm(self, alarm, cooldown=60):
-            self.calls.append({"alarm": alarm, "cooldown": cooldown})
+        def create_alarm(self, alarm, cooldown=60, *, dedupe_open=False):
+            self.calls.append({"alarm": alarm, "cooldown": cooldown, "dedupe_open": dedupe_open})
             return True
 
     alarm_service = FakeAlarmService()
@@ -259,6 +262,7 @@ def test_sensor_alarm_uses_runtime_alarm_cooldown(tmp_path):
             enable_voice=False,
             enable_push=False,
             alarm_cooldown=77,
+            sensor_confirmation_samples=1,
         ),
     )
 
@@ -277,3 +281,4 @@ def test_sensor_alarm_uses_runtime_alarm_cooldown(tmp_path):
 
     assert len(alarm_service.calls) == 1
     assert alarm_service.calls[0]["cooldown"] == 77
+    assert alarm_service.calls[0]["dedupe_open"] is True

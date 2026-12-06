@@ -1,0 +1,37 @@
+[
+  {
+    "id": "meter-panel-ammeter",
+    "name": "方形电流表",
+    "x": 100,
+    "y": 100,
+    "width": 240,
+    "height": 180,
+    "enabled": true,
+    "meter_type": "analog",
+    "scale_min": 0.0,
+    "scale_max": 400.0,
+    "threshold_min": null,
+    "threshold_max": null,
+    "unit": "A",
+    "center_x": 280,
+    "center_y": 220,
+    "angle_min": 180.0,
+    "angle_max": 90.0,
+    "needle_hsv_lower": [0, 0, 0],
+    "needle_hsv_upper": [179, 120, 170],
+    "pointer_backend": "panel_pointer",
+    "panel_detection_profile": "low_horizontal",
+    "angle_calibration_points": [
+      { "angle": 180.0, "value": 0.0 },
+      { "angle": 170.0, "value": 40.0 },
+      { "angle": 150.0, "value": 120.0 },
+      { "angle": 120.0, "value": 260.0 },
+      { "angle": 90.0, "value": 400.0 }
+    ],
+    "normal_min": null,
+    "normal_max": null,
+    "warning_min": null,
+    "warning_max": null,
+    "display_precision": 1
+  }
+]

@@ -21,7 +21,20 @@ def test_gateway_poll_history_endpoint_returns_recent_events(monkeypatch, client
     })
     gateway_id = gateway_response.json()["id"]
 
-    monkeypatch.setattr(ModbusTcpGatewayAdapter, "_read_register_values", lambda self, gateway: {"40001": 278})
+    monkeypatch.setattr(
+        ModbusTcpGatewayAdapter,
+        "_read_register_values_with_details",
+        lambda self, gateway: (
+            {"40001": 278},
+            {
+                "batch_count": 1,
+                "successful_batch_count": 1,
+                "failed_batch_count": 0,
+                "failed_unit_ids": [],
+                "batch_errors": [],
+            },
+        ),
+    )
 
     client.post(f"/api/gateways/{gateway_id}/poll")
     history_response = client.get(f"/api/gateways/{gateway_id}/poll-events")
@@ -75,7 +88,20 @@ def test_gateway_poll_history_supports_pagination_and_filters(monkeypatch, clien
     })
     gateway_id = gateway_response.json()["id"]
 
-    monkeypatch.setattr(ModbusTcpGatewayAdapter, "_read_register_values", lambda self, gateway: {"40001": 278})
+    monkeypatch.setattr(
+        ModbusTcpGatewayAdapter,
+        "_read_register_values_with_details",
+        lambda self, gateway: (
+            {"40001": 278},
+            {
+                "batch_count": 1,
+                "successful_batch_count": 1,
+                "failed_batch_count": 0,
+                "failed_unit_ids": [],
+                "batch_errors": [],
+            },
+        ),
+    )
     monkeypatch.setattr(ModbusTcpGatewayAdapter, "test_connection", lambda self, gateway: {"ok": False, "detail": "timeout"})
 
     client.post(f"/api/gateways/{gateway_id}/poll")

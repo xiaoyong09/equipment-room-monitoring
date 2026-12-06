@@ -1,0 +1,41 @@
+{
+  "items": [
+    {
+      "source_image": "C:\\field\\redacted\\switch_auto_001.png",
+      "sample_id": "switch-field-001",
+      "roi_type": "switch",
+      "expected_state": "auto",
+      "template_sample_id": "switch-selector-auto",
+      "challenge_tags": [
+        "fixed_camera",
+        "label_nearby",
+        "field_deidentified"
+      ]
+    },
+    {
+      "source_image": "C:\\field\\redacted\\water_wet_001.png",
+      "baseline_image": "C:\\field\\redacted\\water_dry_001.png",
+      "sample_id": "water-field-001",
+      "roi_type": "water_leak",
+      "expected_state": "wet",
+      "template_sample_id": "water-floor-wet",
+      "challenge_tags": [
+        "fixed_camera",
+        "wet_floor",
+        "field_deidentified"
+      ]
+    },
+    {
+      "source_image": "C:\\field\\redacted\\meter_34ae_001.png",
+      "sample_id": "meter-field-034ae",
+      "roi_type": "meter",
+      "expected_state": "normal",
+      "digital_meter_template_id": "red-char-window-3field-v1",
+      "challenge_tags": [
+        "fixed_camera",
+        "field_deidentified",
+        "char_window"
+      ]
+    }
+  ]
+}

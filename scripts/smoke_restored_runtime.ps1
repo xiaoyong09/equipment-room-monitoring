@@ -11,6 +11,25 @@ $ErrorActionPreference = 'Stop'
 $OutputEncoding = [Console]::OutputEncoding
 $env:PYTHONIOENCODING = 'utf-8'
 
+function Resolve-PreferredPythonExe {
+    param(
+        [string]$ProjectRoot
+    )
+
+    $candidates = @(
+        (Join-Path $ProjectRoot '.venv\Scripts\python.exe'),
+        (Join-Path $ProjectRoot 'python-runtime\python.exe')
+    )
+
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) {
+            return $candidate
+        }
+    }
+
+    return (Get-Command python).Source
+}
+
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $projectRoot
 
@@ -18,13 +37,7 @@ if ([string]::IsNullOrWhiteSpace($RestoreRoot)) {
     $RestoreRoot = Join-Path $env:TEMP ("monitor-restored-smoke-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 }
 
-$venvPython = Join-Path $projectRoot '.venv\Scripts\python.exe'
-if (Test-Path $venvPython) {
-    $pythonExe = $venvPython
-}
-else {
-    $pythonExe = (Get-Command python).Source
-}
+$pythonExe = Resolve-PreferredPythonExe -ProjectRoot $projectRoot
 
 $backup = $null
 $restore = $null
@@ -33,8 +46,8 @@ $stdoutLog = Join-Path $RestoreRoot 'backend-stdout.log'
 $stderrLog = Join-Path $RestoreRoot 'backend-stderr.log'
 
 try {
-    $backup = python .\scripts\backup_runtime_state.py --include-model --include-frontend | ConvertFrom-Json
-    $restore = python .\scripts\restore_runtime_state.py $backup.backup_dir $RestoreRoot --overwrite | ConvertFrom-Json
+    $backup = & $pythonExe .\scripts\backup_runtime_state.py --include-model --include-frontend | ConvertFrom-Json
+    $restore = & $pythonExe .\scripts\restore_runtime_state.py $backup.backup_dir $RestoreRoot --overwrite | ConvertFrom-Json
 
     $configPath = $restore.restored_paths.config
     $frontendDist = $restore.restored_paths.frontend_dist

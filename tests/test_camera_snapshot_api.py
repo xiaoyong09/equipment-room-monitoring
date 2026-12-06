@@ -17,7 +17,7 @@ def test_camera_snapshot_endpoint_returns_unavailable_payload_for_existing_camer
     assert payload["available"] is False
     assert payload["image"] is None
     assert payload["reason"] == "camera_not_analyzing"
-    assert payload["status"] == "offline"
+    assert payload["status"] == "online"
 
 
 def test_camera_snapshot_endpoint_returns_image_payload_when_snapshot_exists(client, monkeypatch):
@@ -44,4 +44,4 @@ def test_camera_snapshot_endpoint_returns_image_payload_when_snapshot_exists(cli
     assert payload["available"] is True
     assert payload["image"] == "ZmFrZS1pbWFnZQ=="
     assert payload["reason"] is None
-    assert payload["status"] == "offline"
+    assert payload["status"] == "online"

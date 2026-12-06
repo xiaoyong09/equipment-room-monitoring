@@ -3,21 +3,66 @@ import {
   getWaterLeakCommissioningStatusText,
 } from './waterLeakCommissioning.js'
 
+const DEFAULT_CHECKLIST_LABELS = {
+  dry_baseline: '干态基线已采集',
+  wet_alarm: '湿态样本报警已核验',
+  dry_recovery: '干态恢复已核验',
+  baseline_warning: '基线告警已清除',
+}
+
 const DEFAULT_CHECKLIST_ITEMS = [
-  { id: 'dry_baseline', label: 'Dry baseline captured', status: 'pending' },
-  { id: 'wet_alarm', label: 'Wet sample alarm verified', status: 'pending' },
-  { id: 'dry_recovery', label: 'Dry recovery verified', status: 'pending' },
-  { id: 'baseline_warning', label: 'Baseline warnings cleared', status: 'pending' },
+  { id: 'dry_baseline', label: DEFAULT_CHECKLIST_LABELS.dry_baseline, status: 'pending' },
+  { id: 'wet_alarm', label: DEFAULT_CHECKLIST_LABELS.wet_alarm, status: 'pending' },
+  { id: 'dry_recovery', label: DEFAULT_CHECKLIST_LABELS.dry_recovery, status: 'pending' },
+  { id: 'baseline_warning', label: DEFAULT_CHECKLIST_LABELS.baseline_warning, status: 'pending' },
+]
+
+const WATER_ACCEPTANCE_STATUS_TEXT = {
+  pass: '通过',
+  fail: '不通过',
+  manual_pending: '待人工确认',
+  report_missing: '缺少报告',
+  baseline_pending: '待采基线',
+}
+
+const CHECKLIST_STATUS_TEXT = {
+  pass: '通过',
+  fail: '不通过',
+  pending: '待确认',
+}
+
+const SUMMARY_LABELS = [
+  ['selected_camera_count', '已选摄像头数'],
+  ['total_roi_count', 'ROI 总数'],
+  ['captured_roi_count', '已采集 ROI 数'],
+  ['pending_roi_count', '待处理 ROI 数'],
+  ['file_missing_count', '基线文件缺失数'],
+  ['disabled_roi_count', '已停用 ROI 数'],
+  ['no_roi_camera_count', '未配置 ROI 的摄像头数'],
 ]
 
 export function createDefaultWaterLeakAcceptanceChecklist() {
   return DEFAULT_CHECKLIST_ITEMS.map(item => ({ ...item }))
 }
 
+function getDefaultChecklistLabel(id) {
+  return DEFAULT_CHECKLIST_LABELS[id] || ''
+}
+
+function getWaterAcceptanceStatusText(status) {
+  const normalized = String(status || '').trim()
+  return WATER_ACCEPTANCE_STATUS_TEXT[normalized] || normalized
+}
+
+function getChecklistStatusText(status) {
+  const normalized = String(status || '').trim()
+  return CHECKLIST_STATUS_TEXT[normalized] || normalized
+}
+
 function normalizeChecklist(items) {
   return (items || []).map(item => ({
     id: item.id || '',
-    label: item.label || item.id || '',
+    label: getDefaultChecklistLabel(item.id) || item.label || item.id || '',
     status: item.status || 'pending',
     note: item.note || '',
   }))
@@ -25,7 +70,7 @@ function normalizeChecklist(items) {
 
 function normalizeMetadata(metadata = {}) {
   return {
-    report_name: metadata.report_name || 'Water Leak Acceptance Report',
+    report_name: metadata.report_name || '积水验收报告',
     room_name: metadata.room_name || '',
     operator: metadata.operator || '',
     reviewer: metadata.reviewer || '',
@@ -144,46 +189,40 @@ export function buildWaterLeakAcceptanceRefreshDraft({
 
 export function renderWaterLeakAcceptanceReportMarkdown(report) {
   const lines = [
-    '# Water Leak Acceptance Report',
+    '# 积水验收报告',
     '',
-    `- Report Name: \`${report.metadata?.report_name || ''}\``,
-    `- Room Name: \`${report.metadata?.room_name || ''}\``,
-    `- Operator: \`${report.metadata?.operator || ''}\``,
-    `- Reviewer: \`${report.metadata?.reviewer || ''}\``,
-    `- Checked At: \`${report.checked_at || ''}\``,
-    `- Overall Status: \`${report.overall_status || ''}\``,
+    `- 报告名称：\`${report.metadata?.report_name || ''}\``,
+    `- 机房名称：\`${report.metadata?.room_name || ''}\``,
+    `- 操作人：\`${report.metadata?.operator || ''}\``,
+    `- 复核人：\`${report.metadata?.reviewer || ''}\``,
+    `- 检查时间：\`${report.checked_at || ''}\``,
+    `- 总体状态：\`${getWaterAcceptanceStatusText(report.overall_status)}\``,
     '',
-    '## Summary',
+    '## 汇总',
     '',
-    `- selected_camera_count: \`${report.summary?.selected_camera_count ?? 0}\``,
-    `- total_roi_count: \`${report.summary?.total_roi_count ?? 0}\``,
-    `- captured_roi_count: \`${report.summary?.captured_roi_count ?? 0}\``,
-    `- pending_roi_count: \`${report.summary?.pending_roi_count ?? 0}\``,
-    `- file_missing_count: \`${report.summary?.file_missing_count ?? 0}\``,
-    `- disabled_roi_count: \`${report.summary?.disabled_roi_count ?? 0}\``,
-    `- no_roi_camera_count: \`${report.summary?.no_roi_camera_count ?? 0}\``,
+    ...SUMMARY_LABELS.map(([key, label]) => `- ${label}：\`${report.summary?.[key] ?? 0}\``),
     '',
-    '## Checklist',
+    '## 核查清单',
     '',
   ]
 
   for (const item of report.checklist || []) {
-    lines.push(`- \`${item.id}\` [${item.status}] ${item.label}`)
+    lines.push(`- ${item.label} [${getChecklistStatusText(item.status)}]`)
     if (item.note) {
-      lines.push(`  note: ${item.note}`)
+      lines.push(`  备注：${item.note}`)
     }
   }
 
-  lines.push('', '## ROI Summary', '')
+  lines.push('', '## ROI 汇总', '')
   for (const row of report.rows || []) {
     lines.push(
       `- ${row.camera_name || row.camera_id} / ${row.roi_name || '-'} / ${getWaterLeakCommissioningStatusText(row.baseline_status)}`
     )
-    lines.push(`  room: ${row.room || '-'} | location: ${row.location || '-'} | captured_at: ${row.baseline_captured_at || '-'}`)
+    lines.push(`  机房：${row.room || '-'} | 位置：${row.location || '-'} | 基线时间：${row.baseline_captured_at || '-'}`)
   }
 
   if (report.metadata?.notes) {
-    lines.push('', '## Notes', '', report.metadata.notes)
+    lines.push('', '## 备注', '', report.metadata.notes)
   }
 
   return `${lines.join('\n')}\n`

@@ -20,22 +20,115 @@
         <div class="bulk-toolbar__actions">
           <el-button :disabled="selectedIds.length === 0" type="success" @click="bulkStart">批量启动分析</el-button>
           <el-button :disabled="selectedIds.length === 0" type="warning" @click="bulkStop">批量停止分析</el-button>
-          <el-button :disabled="selectedIds.length === 0" type="primary" plain @click="bulkCaptureWaterLeakBaselines">Capture Water Baselines</el-button>
-          <el-button :disabled="selectedIds.length === 0" type="danger" plain @click="bulkClearWaterLeakBaselines">Clear Water Baselines</el-button>
-          <el-button :disabled="selectedIds.length === 0" plain @click="reviewWaterLeakSummary">Review Water Summary</el-button>
+          <el-button :disabled="selectedIds.length === 0" type="primary" plain @click="bulkCaptureWaterLeakBaselines">批量采集积水基线</el-button>
+          <el-button :disabled="selectedIds.length === 0" type="danger" plain @click="bulkClearWaterLeakBaselines">批量清除积水基线</el-button>
+          <el-button :disabled="selectedIds.length === 0" plain @click="reviewWaterLeakSummary">查看积水汇总</el-button>
+        </div>
+      </div>
+
+      <div class="grouping-toolbar">
+        <div class="grouping-toolbar__filters">
+          <el-select
+            v-model="groupFilters.roomType"
+            class="grouping-toolbar__select"
+            clearable
+            placeholder="按机房类型筛选"
+          >
+            <el-option
+              v-for="item in roomTypeOptions"
+              :key="`room-filter-${item.value}`"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+          <el-select
+            v-model="groupFilters.riskProfile"
+            class="grouping-toolbar__select"
+            clearable
+            placeholder="按风险模板筛选"
+          >
+            <el-option
+              v-for="item in riskProfileOptions"
+              :key="`risk-filter-${item.value}`"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+          <el-select
+            v-model="groupFilters.detectType"
+            class="grouping-toolbar__select"
+            clearable
+            placeholder="按识别任务筛选"
+          >
+            <el-option
+              v-for="item in detectionOptions"
+              :key="`detect-filter-${item.value}`"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+          <el-button :disabled="!hasGroupingFilters" plain @click="clearGroupingFilters">清除筛选</el-button>
+        </div>
+        <div class="grouping-toolbar__meta">
+          当前显示 {{ cameras.length }} / {{ allCameras.length }} 台摄像头
+        </div>
+      </div>
+
+      <div
+        v-if="cameraGroupingSummary.roomTypes.length || cameraGroupingSummary.riskProfiles.length || cameraGroupingSummary.detectTypes.length"
+        class="grouping-summary"
+      >
+        <div v-if="cameraGroupingSummary.roomTypes.length" class="grouping-summary__row">
+          <span class="grouping-summary__label">机房类型</span>
+          <el-tag
+            v-for="item in cameraGroupingSummary.roomTypes"
+            :key="`room-summary-${item.value}`"
+            class="grouping-summary__tag"
+            size="small"
+            :effect="groupFilters.roomType === item.value ? 'dark' : 'plain'"
+            @click="toggleGroupingFilter('roomType', item.value)"
+          >
+            {{ item.label }} {{ item.count }}
+          </el-tag>
+        </div>
+        <div v-if="cameraGroupingSummary.riskProfiles.length" class="grouping-summary__row">
+          <span class="grouping-summary__label">风险模板</span>
+          <el-tag
+            v-for="item in cameraGroupingSummary.riskProfiles"
+            :key="`risk-summary-${item.value}`"
+            class="grouping-summary__tag"
+            size="small"
+            :effect="groupFilters.riskProfile === item.value ? 'dark' : 'plain'"
+            @click="toggleGroupingFilter('riskProfile', item.value)"
+          >
+            {{ item.label }} {{ item.count }}
+          </el-tag>
+        </div>
+        <div v-if="cameraGroupingSummary.detectTypes.length" class="grouping-summary__row">
+          <span class="grouping-summary__label">识别任务</span>
+          <el-tag
+            v-for="item in cameraGroupingSummary.detectTypes"
+            :key="`detect-summary-${item.value}`"
+            class="grouping-summary__tag"
+            size="small"
+            :effect="groupFilters.detectType === item.value ? 'dark' : 'plain'"
+            @click="toggleGroupingFilter('detectType', item.value)"
+          >
+            {{ item.label }} {{ item.count }}
+          </el-tag>
         </div>
       </div>
 
       <div v-if="currentRoomScope" class="room-scope-banner">
         <div>
-          <div class="room-scope-banner__title">Room Scope</div>
+          <div class="room-scope-banner__title">机房范围</div>
           <div class="room-scope-banner__meta">
-            {{ currentRoomScope }} | {{ cameras.length }} cameras selected for the water workflow
+            {{ currentRoomScope }} | 积水流程当前显示 {{ cameras.length }} / {{ allCameras.length }} 台摄像头
           </div>
           <div v-if="currentRoomWaterAcceptance" class="room-scope-banner__queue">
-            <el-tag type="danger">Targets {{ roomRemediationTargets.length }}</el-tag>
-            <el-tag type="warning">Pending ROI {{ currentRoomWaterAcceptance.pending_roi_count || 0 }}</el-tag>
-            <el-tag type="danger">File Missing {{ currentRoomWaterAcceptance.file_missing_count || 0 }}</el-tag>
+            <el-tag type="danger">待处理 {{ roomRemediationTargets.length }}</el-tag>
+            <el-tag type="warning">待确认 ROI {{ currentRoomWaterAcceptance.pending_roi_count || 0 }}</el-tag>
+            <el-tag type="danger">文件缺失 {{ currentRoomWaterAcceptance.file_missing_count || 0 }}</el-tag>
             <el-tag
               v-if="currentRoomWaterAcceptance.report_needs_refresh"
               :type="getWaterAcceptanceReportFreshnessTag(currentRoomWaterAcceptance.report_freshness)"
@@ -49,7 +142,7 @@
               plain
               @click="openRoomRemediationTarget(roomRemediationTargets[0])"
             >
-              Fix First
+              优先处理
             </el-button>
             <el-button
               v-for="(target, index) in roomRemediationTargets.slice(0, 3)"
@@ -58,17 +151,17 @@
               plain
               @click="openRoomRemediationTarget(target)"
             >
-              {{ index + 1 }}. {{ target.camera_name }}<span v-if="target.roi_name"> / {{ target.roi_name }}</span>
+              {{ index + 1 }}. {{ getDisplayCameraName({ name: target.camera_name }) }}<span v-if="target.roi_name"> / {{ getDisplayLabel(target.roi_name, '未命名区域') }}</span>
             </el-button>
             <span v-if="roomRemediationTargets.length > 3" class="room-scope-banner__more">
-              +{{ roomRemediationTargets.length - 3 }} more
+              另有 {{ roomRemediationTargets.length - 3 }} 项
             </span>
           </div>
         </div>
         <div class="room-scope-banner__actions">
-          <el-button size="small" plain @click="reviewWaterLeakSummary">Open Summary</el-button>
-          <el-button size="small" plain @click="openWaterLeakAcceptanceHistory()">Saved Reports</el-button>
-          <el-button size="small" @click="clearRoomScope">Show All Cameras</el-button>
+          <el-button size="small" plain @click="reviewWaterLeakSummary">打开汇总</el-button>
+          <el-button size="small" plain @click="openWaterLeakAcceptanceHistory()">已保存报告</el-button>
+          <el-button size="small" @click="clearRoomScope">显示全部摄像头</el-button>
         </div>
       </div>
 
@@ -77,7 +170,7 @@
         <el-table-column prop="name" label="名称" min-width="160">
           <template #default="{ row }">
             <el-button link type="primary" @click="$router.push(`/cameras/${row.id}`)">
-              {{ row.name }}
+              {{ getDisplayCameraName(row) }}
             </el-button>
           </template>
         </el-table-column>
@@ -87,21 +180,44 @@
             {{ getCameraTypeText(row.camera_type) }}
           </template>
         </el-table-column>
-        <el-table-column prop="room" label="机房" width="120" />
-        <el-table-column prop="location" label="位置" min-width="160" />
+        <el-table-column label="机房" width="120">
+          <template #default="{ row }">
+            {{ getDisplayRoomName(row.room) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="位置" min-width="160">
+          <template #default="{ row }">
+            {{ getDisplayLocationName(row.location) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="机房类型" min-width="140">
+          <template #default="{ row }">
+            {{ getCameraRoomTypeLabel(row) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="风险模板" min-width="140">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain">{{ getCameraRiskProfileLabel(row) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="识别任务" min-width="220">
+          <template #default="{ row }">
+            <span class="detect-summary">{{ getCameraDetectTypeSummary(row) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }">
-            <el-tag :type="getStatusTag(row.status)">{{ getStatusText(row.status) }}</el-tag>
+            <el-tag :type="getStatusTag(row)">{{ getStatusText(row) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="300" fixed="right">
           <template #default="{ row }">
             <div v-if="currentRoomScope && getRoomCameraRemediationTargets(row.id).length > 0" class="remediation-cell">
               <el-tag size="small" type="danger">
-                {{ getRoomCameraRemediationTargets(row.id)[0].issue_label }}
+                {{ getDisplayLabel(getRoomCameraRemediationTargets(row.id)[0].issue_label, '待处理问题') }}
               </el-tag>
               <span v-if="getRoomCameraRemediationTargets(row.id)[0].roi_name" class="remediation-cell__meta">
-                {{ getRoomCameraRemediationTargets(row.id)[0].roi_name }}
+                {{ getDisplayLabel(getRoomCameraRemediationTargets(row.id)[0].roi_name, '未命名区域') }}
               </span>
               <span v-if="getRoomCameraRemediationTargets(row.id).length > 1" class="remediation-cell__meta">
                 +{{ getRoomCameraRemediationTargets(row.id).length - 1 }}
@@ -189,6 +305,22 @@
             />
           </el-select>
         </el-form-item>
+        <el-alert
+          title="摄像机优先的低成本配置"
+          description="先按机房风险只选择必要识别任务；复用现有 RTSP 子码流。仪表或指示灯看不清时，再为同一柜体增加固定近景机位，不要让一台全景摄像机承担所有识别。"
+          type="info"
+          :closable="false"
+          show-icon
+          class="camera-config-guidance"
+        />
+        <el-alert
+          :title="`主要监控：${roomMonitoringGuide.focus}`"
+          :description="`${roomMonitoringGuide.cameraPlan} ${roomMonitoringGuide.audio}`"
+          type="info"
+          :closable="false"
+          show-icon
+          class="camera-room-guide"
+        />
         <el-form-item label="识别任务">
           <el-select v-model="form.config.detect_types" multiple collapse-tags collapse-tags-tooltip>
             <el-option
@@ -207,79 +339,79 @@
     </el-dialog>
 
     <el-dialog v-model="importVisible" title="批量导入摄像头" width="720px">
-      <el-alert type="info" :closable="false" show-icon title="请输入 JSON 数组，每项至少包含 name 和 ip。" />
+      <el-alert type="info" :closable="false" show-icon title="请输入 JSON 数组，每项至少包含 name 和 ip，可通过 config.room_type、config.risk_profile 指定机房识别模板。" />
       <el-input v-model="importText" type="textarea" :rows="14" class="import-box" />
       <template #footer>
         <el-button @click="importVisible = false">取消</el-button>
         <el-button type="primary" @click="submitImport">导入</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="waterLeakSummaryVisible" title="Water Leak Commissioning Summary" width="1180px">
+    <el-dialog v-model="waterLeakSummaryVisible" title="积水基线调试汇总" width="1180px">
       <div class="summary-toolbar">
         <div class="summary-toolbar__meta">
-          <el-tag type="info">Requested {{ waterLeakSummary.requested || 0 }}</el-tag>
-          <el-tag type="success">Processed {{ waterLeakSummary.processed || 0 }}</el-tag>
-          <el-tag :type="(waterLeakSummary.failed || 0) > 0 ? 'danger' : 'info'">Failed {{ waterLeakSummary.failed || 0 }}</el-tag>
-          <span v-if="waterLeakSummaryExportedAt" class="summary-toolbar__stamp">Loaded {{ waterLeakSummaryExportedAt }}</span>
+          <el-tag type="info">请求 {{ waterLeakSummary.requested || 0 }}</el-tag>
+          <el-tag type="success">已处理 {{ waterLeakSummary.processed || 0 }}</el-tag>
+          <el-tag :type="(waterLeakSummary.failed || 0) > 0 ? 'danger' : 'info'">失败 {{ waterLeakSummary.failed || 0 }}</el-tag>
+          <span v-if="waterLeakSummaryExportedAt" class="summary-toolbar__stamp">加载时间 {{ waterLeakSummaryExportedAt }}</span>
         </div>
         <div class="summary-toolbar__actions">
-          <el-button :disabled="waterLeakSummaryRows.length === 0" plain @click="openWaterLeakAcceptanceReport">Build Acceptance Report</el-button>
-          <el-button plain @click="openWaterLeakAcceptanceHistory">Saved Reports</el-button>
-          <el-button :disabled="waterLeakSummaryRows.length === 0" @click="exportWaterLeakSummaryJson">Export JSON</el-button>
-          <el-button :disabled="waterLeakSummaryRows.length === 0" type="primary" plain @click="exportWaterLeakSummaryCsv">Export CSV</el-button>
+          <el-button :disabled="waterLeakSummaryRows.length === 0" plain @click="openWaterLeakAcceptanceReport">生成验收报告</el-button>
+          <el-button plain @click="openWaterLeakAcceptanceHistory">已保存报告</el-button>
+          <el-button :disabled="waterLeakSummaryRows.length === 0" @click="exportWaterLeakSummaryJson">导出 JSON</el-button>
+          <el-button :disabled="waterLeakSummaryRows.length === 0" type="primary" plain @click="exportWaterLeakSummaryCsv">导出 CSV</el-button>
         </div>
       </div>
 
       <el-table :data="waterLeakSummaryRows" v-loading="waterLeakSummaryLoading" max-height="460">
-        <el-table-column prop="camera_name" label="Camera" min-width="160" />
-        <el-table-column prop="room" label="Room" min-width="130" />
-        <el-table-column prop="location" label="Location" min-width="140" />
+        <el-table-column prop="camera_name" label="摄像头" min-width="160" />
+        <el-table-column prop="room" label="机房" min-width="130" />
+        <el-table-column prop="location" label="位置" min-width="140" />
         <el-table-column prop="roi_name" label="ROI" min-width="140" />
-        <el-table-column label="Status" min-width="140">
+        <el-table-column label="状态" min-width="140">
           <template #default="{ row }">
             <el-tag :type="row.baseline_status === 'captured' ? 'success' : (row.baseline_status === 'no_roi' ? 'info' : 'warning')">
               {{ row.baseline_status_text }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="baseline_captured_at" label="Captured At" min-width="170" />
-        <el-table-column label="Thresholds" min-width="160">
+        <el-table-column prop="baseline_captured_at" label="采集时间" min-width="170" />
+        <el-table-column label="阈值" min-width="160">
           <template #default="{ row }">
             <span>{{ row.diff_threshold || '-' }} / {{ row.change_ratio_threshold || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="Last Audit" min-width="210">
+        <el-table-column label="最近审计" min-width="210">
           <template #default="{ row }">
             <span>{{ row.last_audit_action || '-' }} / {{ row.last_audit_operator || '-' }} / {{ row.last_audit_at || '-' }}</span>
           </template>
         </el-table-column>
       </el-table>
     </el-dialog>
-    <el-dialog v-model="waterLeakAcceptanceVisible" title="Water Leak Acceptance Report" width="980px">
+    <el-dialog v-model="waterLeakAcceptanceVisible" title="积水验收报告" width="980px">
       <el-form :model="waterLeakAcceptanceMeta" label-width="140px">
-        <el-form-item label="Report Name">
+        <el-form-item label="报告名称">
           <el-input v-model="waterLeakAcceptanceMeta.report_name" />
         </el-form-item>
-        <el-form-item label="Room Name">
+        <el-form-item label="机房名称">
           <el-input v-model="waterLeakAcceptanceMeta.room_name" />
         </el-form-item>
-        <el-form-item label="Operator">
+        <el-form-item label="操作人">
           <el-input v-model="waterLeakAcceptanceMeta.operator" />
         </el-form-item>
-        <el-form-item label="Reviewer">
+        <el-form-item label="复核人">
           <el-input v-model="waterLeakAcceptanceMeta.reviewer" />
         </el-form-item>
-        <el-form-item label="Notes">
+        <el-form-item label="备注">
           <el-input v-model="waterLeakAcceptanceMeta.notes" type="textarea" :rows="3" />
         </el-form-item>
       </el-form>
 
       <div class="acceptance-checklist">
         <div v-if="waterLeakAcceptanceCurrentReportId" class="acceptance-checklist__saved">
-          <el-tag type="success">Saved {{ waterLeakAcceptanceCurrentReportId }}</el-tag>
+          <el-tag type="success">已保存 {{ waterLeakAcceptanceCurrentReportId }}</el-tag>
         </div>
         <div v-else-if="waterLeakAcceptanceRefreshSourceReportId" class="acceptance-checklist__saved">
-          <el-tag type="warning">Refreshing {{ waterLeakAcceptanceRefreshSourceReportId }}</el-tag>
+          <el-tag type="warning">正在刷新 {{ waterLeakAcceptanceRefreshSourceReportId }}</el-tag>
         </div>
         <div
           v-for="item in waterLeakAcceptanceChecklist"
@@ -288,31 +420,31 @@
         >
           <div class="acceptance-checklist__label">{{ item.label }}</div>
           <el-select v-model="item.status" class="acceptance-checklist__status">
-            <el-option label="Pass" value="pass" />
-            <el-option label="Fail" value="fail" />
-            <el-option label="Pending" value="pending" />
+            <el-option label="通过" value="pass" />
+            <el-option label="不通过" value="fail" />
+            <el-option label="待确认" value="pending" />
           </el-select>
-          <el-input v-model="item.note" placeholder="Optional note" />
+          <el-input v-model="item.note" placeholder="可选备注" />
         </div>
       </div>
 
       <template #footer>
-        <el-button @click="waterLeakAcceptanceVisible = false">Close</el-button>
-        <el-button plain @click="openWaterLeakAcceptanceHistory">Saved Reports</el-button>
-        <el-button :loading="waterLeakAcceptanceSaveLoading" type="success" @click="saveWaterLeakAcceptanceReport">Save Report</el-button>
-        <el-button :disabled="waterLeakSummaryRows.length === 0" @click="exportWaterLeakAcceptanceJson">Export JSON</el-button>
-        <el-button :disabled="waterLeakSummaryRows.length === 0" type="primary" @click="exportWaterLeakAcceptanceMarkdown">Export Markdown</el-button>
-        <el-button :disabled="!waterLeakAcceptanceCurrentReportId" @click="downloadWaterLeakAcceptanceArtifact('docx')">Download DOCX</el-button>
-        <el-button :disabled="!waterLeakAcceptanceCurrentReportId" @click="downloadWaterLeakAcceptanceArtifact('pdf')">Download PDF</el-button>
+        <el-button @click="waterLeakAcceptanceVisible = false">关闭</el-button>
+        <el-button plain @click="openWaterLeakAcceptanceHistory">已保存报告</el-button>
+        <el-button :loading="waterLeakAcceptanceSaveLoading" type="success" @click="saveWaterLeakAcceptanceReport">保存报告</el-button>
+        <el-button :disabled="waterLeakSummaryRows.length === 0" @click="exportWaterLeakAcceptanceJson">导出 JSON</el-button>
+        <el-button :disabled="waterLeakSummaryRows.length === 0" type="primary" @click="exportWaterLeakAcceptanceMarkdown">导出 Markdown</el-button>
+        <el-button :disabled="!waterLeakAcceptanceCurrentReportId" @click="downloadWaterLeakAcceptanceArtifact('docx')">下载 DOCX</el-button>
+        <el-button :disabled="!waterLeakAcceptanceCurrentReportId" @click="downloadWaterLeakAcceptanceArtifact('pdf')">下载 PDF</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="waterLeakAcceptanceHistoryVisible" title="Saved Water Acceptance Reports" width="1120px">
+    <el-dialog v-model="waterLeakAcceptanceHistoryVisible" title="已保存积水验收报告" width="1120px">
       <div class="summary-toolbar">
         <div class="summary-toolbar__meta">
-          <el-tag type="info">Reports {{ waterLeakAcceptanceHistory.length }}</el-tag>
-          <el-tag v-if="waterLeakAcceptanceHistoryRoomFilter" type="primary">Room {{ waterLeakAcceptanceHistoryRoomFilter }}</el-tag>
+          <el-tag type="info">报告 {{ waterLeakAcceptanceHistory.length }}</el-tag>
+          <el-tag v-if="waterLeakAcceptanceHistoryRoomFilter" type="primary">机房 {{ waterLeakAcceptanceHistoryRoomFilter }}</el-tag>
           <el-tag v-if="filteredWaterLeakAcceptanceHistoryStaleCount > 0" type="warning">
-            Refresh Needed {{ filteredWaterLeakAcceptanceHistoryStaleCount }}
+            需刷新 {{ filteredWaterLeakAcceptanceHistoryStaleCount }}
           </el-tag>
         </div>
         <div class="summary-toolbar__actions">
@@ -320,22 +452,22 @@
             v-model="waterLeakAcceptanceHistoryRoomFilter"
             class="summary-toolbar__room-filter"
             clearable
-            placeholder="Filter room"
+            placeholder="筛选机房"
           />
-          <span class="summary-toolbar__label">Keep Latest</span>
+          <span class="summary-toolbar__label">保留最近</span>
           <el-input v-model="waterLeakAcceptanceRetentionCount" class="summary-toolbar__count" />
-          <el-button :loading="waterLeakAcceptanceCleanupLoading" type="warning" plain @click="cleanupWaterLeakAcceptanceReports">Cleanup</el-button>
+          <el-button :loading="waterLeakAcceptanceCleanupLoading" type="warning" plain @click="cleanupWaterLeakAcceptanceReports">清理</el-button>
         </div>
       </div>
       <el-table :data="filteredWaterLeakAcceptanceHistory" v-loading="waterLeakAcceptanceHistoryLoading" max-height="460">
-        <el-table-column prop="report_name" label="Report" min-width="220" />
-        <el-table-column prop="room_name" label="Room" min-width="140" />
-        <el-table-column prop="overall_status" label="Status" min-width="120">
+        <el-table-column prop="report_name" label="报告" min-width="220" />
+        <el-table-column prop="room_name" label="机房" min-width="140" />
+        <el-table-column prop="overall_status" label="状态" min-width="120">
           <template #default="{ row }">
-            <el-tag :type="getWaterAcceptanceStatusTag(row.overall_status)">{{ row.overall_status }}</el-tag>
+            <el-tag :type="getWaterAcceptanceStatusTag(row.overall_status)">{{ getWaterAcceptanceStatusText(row.overall_status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="Freshness" min-width="160">
+        <el-table-column label="新鲜度" min-width="160">
           <template #default="{ row }">
             <div class="history-freshness">
               <el-tag :type="getWaterAcceptanceReportFreshnessTag(row.report_freshness)">
@@ -344,11 +476,11 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="checked_at" label="Checked At" min-width="170" />
-        <el-table-column prop="saved_at" label="Saved At" min-width="170" />
-        <el-table-column label="Actions" width="430" fixed="right">
+        <el-table-column prop="checked_at" label="检查时间" min-width="170" />
+        <el-table-column prop="saved_at" label="保存时间" min-width="170" />
+        <el-table-column label="操作" width="430" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" type="primary" @click="loadSavedWaterLeakAcceptanceReport(row.report_id)">Load</el-button>
+            <el-button size="small" type="primary" @click="loadSavedWaterLeakAcceptanceReport(row.report_id)">加载</el-button>
             <el-button
               v-if="row.report_needs_refresh"
               size="small"
@@ -356,21 +488,21 @@
               plain
               @click="refreshWaterLeakAcceptanceReport(row.report_id)"
             >
-              Refresh
+              刷新
             </el-button>
             <el-button size="small" @click="downloadWaterLeakAcceptanceArtifact('docx', row.report_id)">DOCX</el-button>
             <el-button size="small" @click="downloadWaterLeakAcceptanceArtifact('pdf', row.report_id)">PDF</el-button>
-            <el-popconfirm title="Delete this saved report?" @confirm="deleteSavedWaterLeakAcceptanceReport(row.report_id)">
+            <el-popconfirm title="确定删除这份已保存报告？" @confirm="deleteSavedWaterLeakAcceptanceReport(row.report_id)">
               <template #reference>
-                <el-button size="small" type="danger" plain>Delete</el-button>
+                <el-button size="small" type="danger" plain>删除</el-button>
               </template>
             </el-popconfirm>
           </template>
         </el-table-column>
       </el-table>
       <template #footer>
-        <el-button @click="waterLeakAcceptanceHistoryVisible = false">Close</el-button>
-        <el-button :loading="waterLeakAcceptanceHistoryLoading" type="primary" plain @click="loadWaterLeakAcceptanceHistory">Refresh</el-button>
+        <el-button @click="waterLeakAcceptanceHistoryVisible = false">关闭</el-button>
+        <el-button :loading="waterLeakAcceptanceHistoryLoading" type="primary" plain @click="loadWaterLeakAcceptanceHistory">刷新</el-button>
       </template>
     </el-dialog>
   </div>
@@ -397,14 +529,30 @@ import {
 } from 'element-plus'
 import { useCameraStore } from '@/stores/camera'
 import { useOperationsStore } from '@/stores/operations'
-import { cameraApi, systemApi } from '@/utils/api'
+import { cameraApi, systemApi } from '@/api'
+import { createIntervalRefreshController } from '@/composables/useIntervalRefresh'
 import { createSingleFlightRunner } from '@/utils/roiRealtime'
 import {
+  getDisplayCameraName,
+  getDisplayLabel,
+  getDisplayLocationName,
+  getDisplayRoomName
+} from '@/utils/monitorDisplay'
+import {
   applyRiskProfileDefaults,
+  buildCameraConfigDraft,
+  buildCameraGroupingSummary,
   defaultRiskProfileForRoomType,
   detectionOptions,
+  filterCamerasByGrouping,
+  getCameraStatusTag,
+  getCameraStatusText,
+  getRiskProfileLabel,
+  getRoomTypeLabel,
+  getRoomMonitoringGuide,
   riskProfileOptions,
-  roomTypeOptions
+  roomTypeOptions,
+  summarizeDetectTypes
 } from '@/utils/cameraRiskProfiles'
 import {
   buildWaterLeakCommissioningCsv,
@@ -420,6 +568,7 @@ import {
 import {
   buildWaterAcceptanceRemediationRoute,
   buildWaterAcceptanceRouteQuery,
+  getWaterAcceptanceRouteAction,
   parseWaterAcceptanceRouteQuery,
   stripWaterAcceptanceRouteQuery
 } from '@/utils/waterAcceptanceRouteQuery'
@@ -430,11 +579,22 @@ const route = useRoute()
 const router = useRouter()
 
 const loading = computed(() => cameraStore.loading)
-const cameras = computed(() => cameraStore.cameras)
+const allCameras = computed(() => cameraStore.cameras)
 const selectedIds = ref([])
 const cameraTableRef = ref(null)
 const currentRoomScope = ref('')
-let refreshTimer = null
+const groupFilters = ref({
+  roomType: '',
+  riskProfile: '',
+  detectType: ''
+})
+const refreshTimer = createIntervalRefreshController({
+  refresh: () => refreshCameras(currentRoomScope.value)
+})
+
+const cameras = computed(() => filterCamerasByGrouping(allCameras.value, groupFilters.value))
+const hasGroupingFilters = computed(() => Object.values(groupFilters.value).some(value => Boolean(value)))
+const cameraGroupingSummary = computed(() => buildCameraGroupingSummary(allCameras.value))
 
 const currentRoomWaterAcceptance = computed(() => {
   if (!currentRoomScope.value) {
@@ -503,13 +663,13 @@ const filteredWaterLeakAcceptanceHistory = computed(() => {
 const filteredWaterLeakAcceptanceHistoryStaleCount = computed(() => (
   filteredWaterLeakAcceptanceHistory.value.filter(item => item?.report_needs_refresh === true).length
 ))
-const importText = ref('[\n  {\n    "name": "机房摄像头1",\n    "ip": "192.168.1.10",\n    "camera_type": "hikvision"\n  }\n]')
+const importText = ref('[\n  {\n    "name": "机房摄像头1",\n    "ip": "192.168.1.10",\n    "camera_type": "hikvision",\n    "room": "A01",\n    "location": "配电柜通道",\n    "config": {\n      "room_type": "power_distribution",\n      "risk_profile": "fire_smoke_intrusion"\n    }\n  }\n]')
 
 function buildDefaultCameraConfig() {
-  return applyRiskProfileDefaults({
+  return buildCameraConfigDraft({
     room_type: 'custom',
     risk_profile: 'custom',
-    detect_types: detectionOptions.map(item => item.value)
+    detect_types: []
   })
 }
 
@@ -524,6 +684,8 @@ const form = ref({
   rtsp_url: '',
   config: buildDefaultCameraConfig()
 })
+
+const roomMonitoringGuide = computed(() => getRoomMonitoringGuide(form.value.config?.room_type))
 
 async function loadRoomWaterAcceptanceOverview(room = currentRoomScope.value) {
   const normalizedRoom = typeof room === 'string' ? room.trim() : ''
@@ -550,6 +712,37 @@ function resetForm() {
     rtsp_url: '',
     config: buildDefaultCameraConfig()
   }
+}
+
+function clearGroupingFilters() {
+  groupFilters.value = {
+    roomType: '',
+    riskProfile: '',
+    detectType: ''
+  }
+}
+
+function toggleGroupingFilter(key, value) {
+  groupFilters.value = {
+    ...groupFilters.value,
+    [key]: groupFilters.value[key] === value ? '' : value
+  }
+}
+
+function getCameraConfigDraft(camera) {
+  return buildCameraConfigDraft(camera?.config || {})
+}
+
+function getCameraRoomTypeLabel(camera) {
+  return getRoomTypeLabel(getCameraConfigDraft(camera).room_type)
+}
+
+function getCameraRiskProfileLabel(camera) {
+  return getRiskProfileLabel(getCameraConfigDraft(camera).risk_profile)
+}
+
+function getCameraDetectTypeSummary(camera) {
+  return summarizeDetectTypes(getCameraConfigDraft(camera).detect_types)
 }
 
 function applyRecommendedConfig(roomType, riskProfile) {
@@ -644,6 +837,7 @@ function showAddDialog() {
 function editCamera(camera) {
   isEdit.value = true
   editId.value = camera.id
+  const configDraft = buildCameraConfigDraft(camera.config || {})
   form.value = {
     name: camera.name,
     ip: camera.ip,
@@ -653,13 +847,7 @@ function editCamera(camera) {
     room: camera.room || '',
     location: camera.location || '',
     rtsp_url: camera.rtsp_url || '',
-    config: {
-      room_type: camera.config?.room_type || 'custom',
-      risk_profile: camera.config?.risk_profile || 'custom',
-      detect_types: Array.isArray(camera.config?.detect_types) && camera.config.detect_types.length > 0
-        ? [...camera.config.detect_types]
-        : detectionOptions.map(item => item.value)
-    }
+    config: configDraft
   }
   dialogVisible.value = true
 }
@@ -675,8 +863,11 @@ async function submitForm() {
       ...form.value,
       config: {
         ...(form.value.config || {}),
-        detect_types: [...(form.value.config?.detect_types || detectionOptions.map(item => item.value))]
+        detect_types: [...(form.value.config?.detect_types || [])]
       }
+    }
+    if (isEdit.value && !payload.password) {
+      delete payload.password
     }
     if (isEdit.value) {
       await cameraStore.updateCamera(editId.value, payload)
@@ -752,7 +943,7 @@ async function bulkStop() {
 function showBulkWaterLeakBaselineMessage(actionText, result) {
   const processed = Number(result?.processed ?? 0)
   const failed = Number(result?.failed ?? 0)
-  const message = `${actionText}: ${processed} cameras, ${failed} failed`
+  const message = `${actionText}：已处理 ${processed} 台摄像头，失败 ${failed} 台`
   if (failed > 0) {
     ElMessage.warning(message)
     return
@@ -763,24 +954,24 @@ function showBulkWaterLeakBaselineMessage(actionText, result) {
 async function bulkCaptureWaterLeakBaselines() {
   try {
     const result = await cameraStore.bulkCaptureWaterLeakBaselines(selectedIds.value, 'camera-list-bulk-capture')
-    showBulkWaterLeakBaselineMessage('Baseline capture', result)
+    showBulkWaterLeakBaselineMessage('基线采集', result)
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || 'Bulk water baseline capture failed')
+    ElMessage.error(error.response?.data?.detail || '批量采集积水基线失败')
   }
 }
 
 async function bulkClearWaterLeakBaselines() {
   try {
     const result = await cameraStore.bulkClearWaterLeakBaselines(selectedIds.value, 'camera-list-bulk-clear')
-    showBulkWaterLeakBaselineMessage('Baseline clear', result)
+    showBulkWaterLeakBaselineMessage('基线清除', result)
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || 'Bulk water baseline clear failed')
+    ElMessage.error(error.response?.data?.detail || '批量清除积水基线失败')
   }
 }
 
 async function reviewWaterLeakSummary() {
   if (selectedIds.value.length === 0) {
-    ElMessage.warning('Select at least one camera to review')
+    ElMessage.warning('请至少选择一台摄像头后再查看')
     return false
   }
   waterLeakSummaryLoading.value = true
@@ -792,7 +983,7 @@ async function reviewWaterLeakSummary() {
     waterLeakSummaryVisible.value = true
     return true
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || 'Water summary load failed')
+    ElMessage.error(error.response?.data?.detail || '积水汇总加载失败')
     return false
   } finally {
     waterLeakSummaryLoading.value = false
@@ -835,7 +1026,7 @@ function buildDefaultWaterLeakAcceptanceMeta() {
   const firstItem = (waterLeakSummary.value?.items || []).find(item => item?.room || item?.camera_name) || {}
   const roomName = firstItem.room || currentRoomScope.value || ''
   return {
-    report_name: roomName ? `${roomName} Water Acceptance` : 'Water Leak Acceptance Report',
+    report_name: roomName ? `${roomName} 积水验收` : '积水验收报告',
     room_name: roomName,
     operator: '',
     reviewer: '',
@@ -891,10 +1082,10 @@ async function saveWaterLeakAcceptanceReport() {
     const result = await cameraStore.saveWaterLeakAcceptanceReport(buildWaterLeakAcceptancePayload())
     waterLeakAcceptanceCurrentReportId.value = result.report_id || ''
     waterLeakAcceptanceRefreshSourceReportId.value = ''
-    ElMessage.success('Water acceptance report saved')
+    ElMessage.success('积水验收报告已保存')
     await loadWaterLeakAcceptanceHistory(false)
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || 'Save water acceptance report failed')
+    ElMessage.error(error.response?.data?.detail || '积水验收报告保存失败')
   } finally {
     waterLeakAcceptanceSaveLoading.value = false
   }
@@ -909,7 +1100,7 @@ async function loadWaterLeakAcceptanceHistory(showDialog = false) {
       waterLeakAcceptanceHistoryVisible.value = true
     }
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || 'Load water acceptance history failed')
+    ElMessage.error(error.response?.data?.detail || '积水验收历史加载失败')
   } finally {
     waterLeakAcceptanceHistoryLoading.value = false
   }
@@ -927,10 +1118,10 @@ async function deleteSavedWaterLeakAcceptanceReport(reportId) {
     if (waterLeakAcceptanceCurrentReportId.value === reportId) {
       waterLeakAcceptanceCurrentReportId.value = ''
     }
-    ElMessage.success('Saved water acceptance report deleted')
+    ElMessage.success('已删除保存的积水验收报告')
     await loadWaterLeakAcceptanceHistory(false)
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || 'Delete saved water acceptance report failed')
+    ElMessage.error(error.response?.data?.detail || '保存的积水验收报告删除失败')
   }
 }
 
@@ -948,9 +1139,9 @@ async function cleanupWaterLeakAcceptanceReports() {
         waterLeakAcceptanceCurrentReportId.value = ''
       }
     }
-    ElMessage.success(`Cleanup finished: ${result.deleted} deleted, ${result.remaining} kept`)
+    ElMessage.success(`清理完成：删除 ${result.deleted} 份，保留 ${result.remaining} 份`)
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || 'Cleanup water acceptance reports failed')
+    ElMessage.error(error.response?.data?.detail || '积水验收报告清理失败')
   } finally {
     waterLeakAcceptanceCleanupLoading.value = false
   }
@@ -962,9 +1153,9 @@ async function loadSavedWaterLeakAcceptanceReport(reportId) {
     applyWaterLeakAcceptanceDraft(restoreWaterLeakAcceptanceDraft(detail))
     waterLeakAcceptanceHistoryVisible.value = false
     waterLeakAcceptanceVisible.value = true
-    ElMessage.success('Saved water acceptance report loaded')
+    ElMessage.success('已加载积水验收报告')
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || 'Load saved water acceptance report failed')
+    ElMessage.error(error.response?.data?.detail || '保存的积水验收报告加载失败')
   }
 }
 
@@ -992,7 +1183,7 @@ async function refreshWaterLeakAcceptanceReport(reportId) {
       if (roomName && roomName !== currentRoomScope.value) {
         await fetchCameraList(roomName)
       }
-      cameraIds = (cameras.value || []).map(item => item.id).filter(Boolean)
+      cameraIds = (allCameras.value || []).map(item => item.id).filter(Boolean)
     }
 
     if (cameraIds.length === 0) {
@@ -1000,7 +1191,7 @@ async function refreshWaterLeakAcceptanceReport(reportId) {
     }
 
     if (cameraIds.length === 0) {
-      ElMessage.warning('No cameras found for this saved report')
+      ElMessage.warning('该保存报告未找到对应摄像头')
       return
     }
 
@@ -1013,9 +1204,9 @@ async function refreshWaterLeakAcceptanceReport(reportId) {
     waterLeakAcceptanceHistoryVisible.value = false
     waterLeakSummaryVisible.value = false
     waterLeakAcceptanceVisible.value = true
-    ElMessage.success('Latest water summary loaded into a refresh draft')
+    ElMessage.success('最新积水汇总已载入刷新草稿')
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || 'Refresh water acceptance report failed')
+    ElMessage.error(error.response?.data?.detail || '积水验收报告刷新失败')
   }
 }
 
@@ -1031,7 +1222,7 @@ function exportWaterLeakAcceptanceMarkdown() {
 
 function downloadWaterLeakAcceptanceArtifact(kind, reportId = waterLeakAcceptanceCurrentReportId.value) {
   if (!reportId) {
-    ElMessage.warning('Save or load a report first')
+    ElMessage.warning('请先保存或加载报告')
     return
   }
   const link = document.createElement('a')
@@ -1050,6 +1241,15 @@ function getWaterAcceptanceStatusTag(status) {
   return map[status] || 'info'
 }
 
+function getWaterAcceptanceStatusText(status) {
+  const map = {
+    pass: '通过',
+    manual_pending: '待人工确认',
+    fail: '不通过'
+  }
+  return map[status] || status
+}
+
 function getWaterAcceptanceReportFreshnessTag(freshness) {
   const map = {
     fresh: 'success',
@@ -1062,28 +1262,27 @@ function getWaterAcceptanceReportFreshnessTag(freshness) {
 
 function getWaterAcceptanceReportFreshnessText(freshness) {
   const map = {
-    fresh: 'Report Fresh',
-    stale: 'Report Needs Refresh',
-    missing: 'No Saved Report',
-    unknown: 'Freshness Unknown'
+    fresh: '报告最新',
+    stale: '报告需刷新',
+    missing: '无已保存报告',
+    unknown: '新鲜度未知'
   }
-  return map[freshness] || 'Freshness Unknown'
+  return map[freshness] || '新鲜度未知'
 }
 
-function getStatusTag(status) {
-  const map = { online: 'success', offline: 'info', analyzing: 'warning', error: 'danger' }
-  return map[status] || 'info'
+function getStatusTag(camera) {
+  return getCameraStatusTag(camera)
 }
 
-function getStatusText(status) {
-  const map = { online: '在线', offline: '离线', analyzing: '分析中', error: '异常' }
-  return map[status] || status
+function getStatusText(camera) {
+  return getCameraStatusText(camera)
 }
 
 async function applyRouteDrilldown(query = route.query) {
   const previousRoomScope = currentRoomScope.value
   const { room, waterView } = parseWaterAcceptanceRouteQuery(query)
-  const shouldRefreshRoom = room !== currentRoomScope.value || (room === '' && (cameras.value || []).length === 0)
+  const routeAction = getWaterAcceptanceRouteAction(query)
+  const shouldRefreshRoom = room !== currentRoomScope.value || (room === '' && (allCameras.value || []).length === 0)
   if (shouldRefreshRoom) {
     await fetchCameraList(room)
   } else {
@@ -1100,10 +1299,16 @@ async function applyRouteDrilldown(query = route.query) {
 
   if (waterView === 'summary') {
     if (selectedIds.value.length === 0) {
-      ElMessage.warning(room ? `No cameras found for room ${room}` : 'No cameras available for the water summary')
+      ElMessage.warning(room ? `机房 ${room} 未找到摄像头` : '暂无可用于积水汇总的摄像头')
     } else {
       await reviewWaterLeakSummary()
     }
+    await clearWaterAcceptanceRouteView()
+    return
+  }
+
+  if (routeAction.type === 'refresh_report') {
+    await refreshWaterLeakAcceptanceReport(routeAction.reportId)
     await clearWaterAcceptanceRouteView()
     return
   }
@@ -1119,7 +1324,7 @@ watch(cameras, () => {
 })
 
 watch(
-  () => [route.query.room, route.query.waterView],
+  () => [route.query.room, route.query.waterView, route.query.waterAction, route.query.waterReportId],
   () => {
     applyRouteDrilldown(route.query).catch(() => null)
   },
@@ -1127,15 +1332,11 @@ watch(
 )
 
 onMounted(() => {
-  refreshTimer = window.setInterval(() => {
-    refreshCameras(currentRoomScope.value).catch(() => null)
-  }, 15000)
+  refreshTimer.start(15000)
 })
 
 onUnmounted(() => {
-  if (refreshTimer) {
-    window.clearInterval(refreshTimer)
-  }
+  refreshTimer.stop()
 })
 </script>
 
@@ -1172,6 +1373,60 @@ onUnmounted(() => {
 .bulk-toolbar__meta {
   font-size: 13px;
   color: #475569;
+}
+
+.grouping-toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  background: #f8fafc;
+  flex-wrap: wrap;
+}
+
+.grouping-toolbar__filters,
+.grouping-toolbar__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.grouping-toolbar__select {
+  width: 180px;
+}
+
+.grouping-toolbar__meta {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.grouping-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.grouping-summary__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.grouping-summary__label {
+  min-width: 64px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.grouping-summary__tag {
+  cursor: pointer;
 }
 
 .room-scope-banner {
@@ -1227,9 +1482,15 @@ onUnmounted(() => {
 }
 
 .remediation-cell__meta,
-.remediation-cell__empty {
+.remediation-cell__empty,
+.detect-summary {
   font-size: 12px;
   color: #64748b;
+}
+
+.detect-summary {
+  line-height: 1.5;
+  white-space: normal;
 }
 
 .summary-toolbar,

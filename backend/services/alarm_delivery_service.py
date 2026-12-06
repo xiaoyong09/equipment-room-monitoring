@@ -4,9 +4,14 @@ from __future__ import annotations
 
 from datetime import datetime
 import uuid
-from typing import Dict, List, Optional, Tuple
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..models.notification import NotificationEvent
+
+
+DEFAULT_NOTIFICATION_RETRY_ATTEMPTS = 2
+DEFAULT_NOTIFICATION_RETRY_BACKOFF_SECONDS = 0.0
 
 
 class AlarmDeliveryService:
@@ -31,6 +36,70 @@ class AlarmDeliveryService:
 
     def _get_rules(self) -> List[Dict]:
         return [dict(item) for item in (getattr(self.system_config, "alarm_dispatch_rules", []) or []) if dict(item).get("enabled", True)]
+
+    def get_external_delivery_eligibility(self, alarm) -> Dict[str, Any]:
+        """Return whether an alarm may disturb operators outside the monitoring UI."""
+
+        alarm_type = str(getattr(getattr(alarm, "alarm_type", ""), "value", getattr(alarm, "alarm_type", "")) or "").strip().lower()
+        required_types = {
+            str(item or "").strip().lower()
+            for item in (getattr(self.system_config, "alarm_delivery_confirmation_alarm_types", []) or [])
+            if str(item or "").strip()
+        }
+        requires_confirmation = bool(
+            getattr(self.system_config, "alarm_delivery_require_confirmation", True)
+        ) and alarm_type in required_types
+        if not requires_confirmation:
+            return {
+                "eligible": True,
+                "requires_confirmation": False,
+                "reason": "not_required",
+            }
+
+        payload = getattr(alarm, "data", {}) if isinstance(getattr(alarm, "data", {}), dict) else {}
+        workflow = payload.get("workflow") if isinstance(payload.get("workflow"), dict) else {}
+        review = workflow.get("review") if isinstance(workflow.get("review"), dict) else {}
+        review_classification = str(review.get("classification") or "").strip().lower()
+        if review_classification in {"true_positive", "confirmed"}:
+            return {
+                "eligible": True,
+                "requires_confirmation": True,
+                "reason": "manual_confirmation",
+            }
+
+        correlation = payload.get("correlation") if isinstance(payload.get("correlation"), dict) else {}
+        if correlation.get("evidence_state") == "multi_source_confirmed":
+            return {
+                "eligible": True,
+                "requires_confirmation": True,
+                "reason": "multi_source_confirmed",
+            }
+        return {
+            "eligible": False,
+            "requires_confirmation": True,
+            "reason": "awaiting_confirmation",
+        }
+
+    def _update_delivery_state(self, alarm, eligibility: Dict[str, Any]) -> Dict[str, Any]:
+        data = dict(getattr(alarm, "data", {}) or {})
+        delivery = data.get("delivery") if isinstance(data.get("delivery"), dict) else {}
+        delivery.update(
+            {
+                "external_delivery_eligible": bool(eligibility.get("eligible")),
+                "confirmation_required": bool(eligibility.get("requires_confirmation")),
+                "external_delivery_reason": str(eligibility.get("reason") or ""),
+                "last_evaluated_at": datetime.now().isoformat(),
+            }
+        )
+        data["delivery"] = delivery
+        alarm.data = data
+        return delivery
+
+    @staticmethod
+    def _dispatch_attempted(alarm) -> bool:
+        data = getattr(alarm, "data", {}) if isinstance(getattr(alarm, "data", {}), dict) else {}
+        delivery = data.get("delivery") if isinstance(data.get("delivery"), dict) else {}
+        return bool(delivery.get("targeted_dispatch_attempted_at"))
 
     @staticmethod
     def _rule_matches(rule: Dict, alarm) -> bool:
@@ -66,10 +135,16 @@ class AlarmDeliveryService:
         return winners[0], contacts
 
     def _persist_snapshot(self, alarm) -> None:
-        if not self.snapshot_service or getattr(alarm, "source_type", "") != "camera":
+        if not self.snapshot_service:
             return
 
         data = dict(getattr(alarm, "data", {}) or {})
+        has_snapshot_camera = (
+            getattr(alarm, "source_type", "") == "camera"
+            or bool(str(data.get("linked_camera_id") or data.get("camera_id") or "").strip())
+        )
+        if not has_snapshot_camera:
+            return
         if data.get("snapshot_status") == "captured" and data.get("snapshot_path"):
             return
 
@@ -98,7 +173,45 @@ class AlarmDeliveryService:
             },
         }
 
+    def _retry_attempts(self) -> int:
+        value = getattr(self.system_config, "alarm_notification_retry_attempts", DEFAULT_NOTIFICATION_RETRY_ATTEMPTS)
+        try:
+            return max(1, int(value or DEFAULT_NOTIFICATION_RETRY_ATTEMPTS))
+        except (TypeError, ValueError):
+            return DEFAULT_NOTIFICATION_RETRY_ATTEMPTS
+
+    def _retry_backoff_seconds(self) -> float:
+        value = getattr(
+            self.system_config,
+            "alarm_notification_retry_backoff_seconds",
+            DEFAULT_NOTIFICATION_RETRY_BACKOFF_SECONDS,
+        )
+        try:
+            return max(0.0, float(value or DEFAULT_NOTIFICATION_RETRY_BACKOFF_SECONDS))
+        except (TypeError, ValueError):
+            return DEFAULT_NOTIFICATION_RETRY_BACKOFF_SECONDS
+
+    def _deliver_webhook_with_retry(self, webhook_url: str, payload: Dict) -> Dict:
+        attempts = self._retry_attempts()
+        backoff_seconds = self._retry_backoff_seconds()
+        result: Dict = {"ok": False, "response_excerpt": "", "error_message": "push_service_unavailable"}
+        for attempt in range(1, attempts + 1):
+            if not self.push_service:
+                break
+            result = self.push_service.deliver_webhook(webhook_url, payload)
+            if result.get("ok"):
+                break
+            error_message = str(result.get("error_message", ""))
+            if error_message in {"missing_webhook_url", "push_service_unavailable"}:
+                break
+            if attempt < attempts and backoff_seconds > 0:
+                time.sleep(backoff_seconds)
+        result["attempt_count"] = attempt
+        result["retry_count"] = max(0, attempt - 1)
+        return result
+
     def _record_notification(self, alarm, work_order, contact: Dict, result: Dict, payload: Dict) -> NotificationEvent:
+        attempted_at = datetime.now()
         event = NotificationEvent(
             id=f"notify_{uuid.uuid4().hex}",
             alarm_id=alarm.id,
@@ -107,10 +220,13 @@ class AlarmDeliveryService:
             recipient_id=str(contact.get("id", "")),
             recipient_name=str(contact.get("name", "")),
             status="sent" if result.get("ok") else "failed",
+            attempt_count=int(result.get("attempt_count", 1) or 1),
+            retry_count=int(result.get("retry_count", 0) or 0),
             request_payload=payload,
             response_excerpt=str(result.get("response_excerpt", "")),
             error_message=str(result.get("error_message", "")),
-            sent_at=datetime.now(),
+            last_attempt_at=attempted_at,
+            sent_at=attempted_at,
         )
         self.db.save_notification_event(event)
         return event
@@ -135,26 +251,92 @@ class AlarmDeliveryService:
                 )
                 continue
 
-            result = self.push_service.deliver_webhook(webhook_url, payload) if self.push_service else {
-                "ok": False,
-                "response_excerpt": "",
-                "error_message": "push_service_unavailable",
-            }
+            result = self._deliver_webhook_with_retry(webhook_url, payload)
             events.append(self._record_notification(alarm, work_order, contact, result, payload))
         return events
 
+    def retry_notification_event(self, event_id: str) -> Optional[NotificationEvent]:
+        event = self.db.get_notification_event(event_id) if self.db else None
+        if not event:
+            return None
+
+        contact_id = str(event.recipient_id or "").strip()
+        contact = next((item for item in self._get_contacts() if str(item.get("id", "")) == contact_id), None)
+        payload = dict(event.request_payload or {})
+        attempted_at = datetime.now()
+
+        if not contact:
+            result = {
+                "ok": False,
+                "attempt_count": 1,
+                "response_excerpt": "",
+                "error_message": "recipient_contact_unavailable",
+            }
+        else:
+            webhook_url = str(contact.get("webhook_url", "")).strip()
+            if webhook_url:
+                result = self._deliver_webhook_with_retry(webhook_url, payload)
+            else:
+                result = {
+                    "ok": False,
+                    "attempt_count": 1,
+                    "response_excerpt": "",
+                    "error_message": "missing_webhook_url",
+                }
+
+        total_attempts = int(event.attempt_count or 0) + int(result.get("attempt_count", 1) or 1)
+        event.status = "sent" if result.get("ok") else "failed"
+        event.attempt_count = max(1, total_attempts)
+        event.retry_count = max(0, event.attempt_count - 1)
+        event.response_excerpt = str(result.get("response_excerpt", ""))
+        event.error_message = str(result.get("error_message", ""))
+        event.last_attempt_at = attempted_at
+        event.sent_at = attempted_at
+        self.db.save_notification_event(event)
+        return event
+
     def handle_created_alarm(self, alarm):
         self._persist_snapshot(alarm)
-        rule, contacts = self.resolve_dispatch(alarm)
-        if isinstance(getattr(alarm, "data", {}), dict):
-            alarm.data["dispatch_rule_id"] = str((rule or {}).get("id", ""))
-            alarm.data["dispatch_contact_ids"] = [str(contact.get("id", "")) for contact in contacts]
+        return self._deliver_when_eligible(alarm)
+
+    def handle_updated_alarm(self, alarm):
+        if self.work_order_service:
+            self.work_order_service.sync_for_alarm(alarm)
+        return self._deliver_when_eligible(alarm)
+
+    def _deliver_when_eligible(self, alarm) -> List[NotificationEvent]:
+        eligibility = self.get_external_delivery_eligibility(alarm)
+        delivery = self._update_delivery_state(alarm, eligibility)
+        if not eligibility["eligible"]:
             self.db.save_alarm(alarm)
+            return []
+
+        if self._dispatch_attempted(alarm):
+            self.db.save_alarm(alarm)
+            return []
+
+        rule, contacts = self.resolve_dispatch(alarm)
+        alarm.data["dispatch_rule_id"] = str((rule or {}).get("id", ""))
+        alarm.data["dispatch_contact_ids"] = [str(contact.get("id", "")) for contact in contacts]
 
         work_order = self.work_order_service.ensure_for_alarm(alarm, rule=rule, contacts=contacts) if self.work_order_service else None
-        return self._dispatch_notifications(alarm, work_order, contacts)
+        events = self._dispatch_notifications(alarm, work_order, contacts)
+        delivery["targeted_dispatch_attempted_at"] = datetime.now().isoformat()
+        delivery["notification_event_ids"] = [event.id for event in events]
+        self.db.save_alarm(alarm)
+        return events
+
+    def prepare_global_push(self, alarm) -> bool:
+        """Reserve the one global webhook delivery permitted for this alarm."""
+
+        eligibility = self.get_external_delivery_eligibility(alarm)
+        delivery = self._update_delivery_state(alarm, eligibility)
+        if not eligibility["eligible"] or delivery.get("global_push_attempted_at"):
+            self.db.save_alarm(alarm)
+            return False
+        delivery["global_push_attempted_at"] = datetime.now().isoformat()
+        self.db.save_alarm(alarm)
+        return True
 
     def sync_alarm_status(self, alarm):
-        if self.work_order_service:
-            return self.work_order_service.sync_for_alarm(alarm)
-        return None
+        return self.handle_updated_alarm(alarm)

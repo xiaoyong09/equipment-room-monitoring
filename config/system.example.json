@@ -1,0 +1,12 @@
+{
+  "host": "127.0.0.1",
+  "port": 8000,
+  "model_path": "./assets/models/yolov8n.pt",
+  "fire_smoke_model_path": "./assets/models/registry/fire-smoke-hf-v1/weights/best.pt",
+  "visual_model_path": "./assets/models/registry/fire-smoke-hf-v1/weights/best.pt",
+  "visual_model_labels": ["fire", "smoke"],
+  "use_gpu": false,
+  "enable_push": false,
+  "enable_voice": false,
+  "monitoring_only": true
+}

@@ -1,0 +1,18 @@
+{
+  "schema_version": "vision-image-gate.v1",
+  "name": "水泵房与配电房火烟辅助识别图片盲测目标（不等于现场验收）",
+  "required_labels": ["fire", "smoke"],
+  "required_room_types": ["water_pump", "power_distribution"],
+  "min_samples": 100,
+  "min_groups": 20,
+  "min_cameras": 2,
+  "min_negative_samples": 30,
+  "min_samples_per_label": 10,
+  "min_groups_per_label": 5,
+  "min_samples_per_room": 30,
+  "min_groups_per_room": 10,
+  "min_precision": 0.95,
+  "min_recall": 0.95,
+  "require_field_samples": true,
+  "require_capture_metadata": true
+}

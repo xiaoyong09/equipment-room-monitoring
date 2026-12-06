@@ -12,7 +12,10 @@ from pathlib import Path
 from typing import List, Optional
 
 from ..models.annotation import AnnotationBox, AnnotationItem, AnnotationProject
-from ..models.camera import normalize_detect_types, normalize_visual_label
+from ..models.camera import DEFAULT_CAMERA_DETECT_TYPES, normalize_detect_types, normalize_visual_label
+
+
+ACTIVE_LEARNING_PROJECT_NAME = "Active learning review queue"
 
 
 class AnnotationService:
@@ -142,6 +145,60 @@ class AnnotationService:
             )
             row = cursor.fetchone()
             return self._row_to_project(row) if row else None
+
+    def get_or_create_active_learning_project(self) -> AnnotationProject:
+        for project in self.list_projects():
+            if project.name == ACTIVE_LEARNING_PROJECT_NAME and project.status == "active":
+                return project
+        return self.create_project(
+            name=ACTIVE_LEARNING_PROJECT_NAME,
+            description="Automatically queued alarm-review samples. Human review is required before export.",
+            labels=list(DEFAULT_CAMERA_DETECT_TYPES),
+        )
+
+    def find_item_by_alarm_id(self, alarm_id: str) -> Optional[AnnotationItem]:
+        normalized_alarm_id = str(alarm_id or "").strip()
+        if not normalized_alarm_id:
+            return None
+        with self.db._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT id, project_id, camera_id, alarm_id, source_type, filename, image_path, status, reviewer, review_note, image_width, image_height, created_at, updated_at
+                FROM annotation_items
+                WHERE alarm_id = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (normalized_alarm_id,),
+            )
+            row = cursor.fetchone()
+            return self._row_to_item(row) if row else None
+
+    def enqueue_alarm_review_snapshot(
+        self,
+        *,
+        alarm_id: str,
+        camera_id: str,
+        snapshot_path: str | Path,
+    ) -> tuple[Optional[AnnotationItem], bool]:
+        """Queue a reviewed alarm snapshot once; labels remain human-owned."""
+        existing = self.find_item_by_alarm_id(alarm_id)
+        if existing:
+            return existing, False
+        source_path = Path(snapshot_path)
+        if not source_path.is_file():
+            return None, False
+        project = self.get_or_create_active_learning_project()
+        item = self.enqueue_item(
+            project_id=project.id,
+            camera_id=str(camera_id or "").strip(),
+            alarm_id=str(alarm_id or "").strip(),
+            filename=f"alarm-{alarm_id}-{source_path.name}",
+            image_bytes=source_path.read_bytes(),
+            source_type="alarm_review_candidate",
+        )
+        return item, True
 
     def enqueue_item(
         self,

@@ -1,9 +1,11 @@
+import main
+
 from backend.models.camera import CameraStatus
 from backend.models.camera import Camera
 from backend.models.camera import CameraSwitch
 from backend.models.camera import CameraType
 from backend.models.config import SystemConfig
-from backend.core.video_processor import ProcessorConfig, VideoProcessor
+from backend.core.video_processor import AIEngine, ProcessorConfig, VideoProcessor
 from backend.services.alarm_service import AlarmService
 from backend.services.camera_service import CameraService
 from backend.services.database import DatabaseService
@@ -39,6 +41,92 @@ def test_start_analysis_does_not_mark_camera_analyzing_when_engine_start_fails(t
     assert result is False
     assert refreshed is not None
     assert refreshed.status == CameraStatus.ERROR
+
+
+def test_start_camera_analysis_api_returns_actionable_stream_error(client):
+    created = client.post(
+        "/api/cameras",
+        json={
+            "name": "field-rtsp-camera",
+            "ip": "192.0.2.90",
+            "rtsp_url": "rtsp://192.0.2.90/live",
+        },
+    )
+    assert created.status_code == 200
+    camera_id = created.json()["id"]
+    main.camera_service._ai_engine = FailingAIEngine()
+
+    response = client.post(f"/api/cameras/{camera_id}/start")
+
+    assert response.status_code == 400
+    assert "RTSP" in response.json()["detail"]
+
+
+def test_start_camera_analysis_api_reports_retry_count_and_masks_stream_secret(client):
+    created = client.post(
+        "/api/cameras",
+        json={
+            "name": "field-rtsp-camera-secret",
+            "ip": "192.0.2.91",
+            "rtsp_url": "rtsp://admin:secret@192.0.2.91/live",
+        },
+    )
+    assert created.status_code == 200
+    camera_id = created.json()["id"]
+    main.camera_service._ai_engine = FailingAIEngine()
+
+    response = client.post(f"/api/cameras/{camera_id}/start")
+
+    detail = response.json()["detail"]
+    assert response.status_code == 400
+    assert "secret" not in detail
+    assert "admin:***@192.0.2.91" in detail
+    assert "Start attempts: 3" in detail
+
+
+def test_new_camera_defaults_to_online_instead_of_hard_offline_for_commissioning(tmp_path):
+    db = DatabaseService(str(tmp_path / "monitor.db"))
+    alarms = AlarmService(db)
+    service = CameraService(db, alarms)
+
+    camera = service.create_camera(
+        name="field-new-camera",
+        ip="192.0.2.101",
+        room="A01",
+        location="cabinet-1",
+        rtsp_url="rtsp://192.0.2.101/live",
+    )
+
+    assert camera.status == CameraStatus.ONLINE
+
+
+def test_ai_engine_retries_stream_probe_until_later_attempt_succeeds(monkeypatch):
+    probe_attempts = []
+    started = []
+
+    def fake_probe(self):
+        probe_attempts.append(self.config.camera_id)
+        return len(probe_attempts) == 3
+
+    monkeypatch.setattr(VideoProcessor, "probe_stream", fake_probe)
+    monkeypatch.setattr(VideoProcessor, "start", lambda self: started.append(self.config.camera_id))
+
+    engine = AIEngine()
+
+    result = engine.add_camera(
+        camera_id="cam-warmup",
+        stream_url="rtsp://192.0.2.92/live",
+        config={
+            "detect_types": [],
+            "stream_probe_attempts": 3,
+            "stream_probe_retry_delay": 0,
+        },
+    )
+
+    assert result is True
+    assert probe_attempts == ["cam-warmup", "cam-warmup", "cam-warmup"]
+    assert started == ["cam-warmup"]
+    assert "cam-warmup" in engine.processors
 
 
 def test_start_analysis_marks_camera_error_when_model_load_fails(tmp_path, monkeypatch):
@@ -462,6 +550,57 @@ def test_start_analysis_uses_main_stream_when_sub_stream_disabled():
     assert result is True
     assert captured["stream_url"] == "rtsp://192.0.2.72/main"
     assert captured["config"]["use_sub_stream"] is False
+
+
+def test_start_analysis_falls_back_to_main_stream_when_sub_stream_start_fails():
+    attempted_streams = []
+    camera = Camera(
+        id="cam-stream-fallback",
+        name="stream-fallback-camera",
+        ip="192.0.2.72",
+        rtsp_url="rtsp://192.0.2.72/live",
+        rtsp_main="rtsp://192.0.2.72/main",
+        rtsp_sub="rtsp://192.0.2.72/sub",
+    )
+    processor = object()
+
+    class FakeDb:
+        def get_camera(self, camera_id):
+            return camera if camera_id == camera.id else None
+
+        def update_camera_status(self, camera_id, status):
+            return True
+
+    class FakeAlarmService:
+        pass
+
+    class FallbackEngine:
+        def __init__(self):
+            self.active_stream = None
+
+        def add_camera(self, camera_id, stream_url, config, alert_callback=None, roi_update_callback=None):
+            attempted_streams.append(stream_url)
+            if stream_url.endswith("/sub"):
+                return False
+            self.active_stream = stream_url
+            return True
+
+        def get_processor(self, camera_id):
+            if self.active_stream and self.active_stream.endswith("/main"):
+                return processor
+            return None
+
+        def remove_camera(self, camera_id):
+            return True
+
+    service = CameraService(FakeDb(), FakeAlarmService())
+    service._ai_engine = FallbackEngine()
+
+    result = service.start_analysis(camera.id)
+
+    assert result is True
+    assert attempted_streams == ["rtsp://192.0.2.72/sub", "rtsp://192.0.2.72/main"]
+    assert service._processors[camera.id] is processor
 
 
 def test_start_analysis_passes_room_risk_and_detect_types_to_runtime():

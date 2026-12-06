@@ -19,13 +19,18 @@
         <div class="bulk-toolbar__meta">已选择 {{ selectedIds.length }} 个传感器</div>
         <div class="bulk-toolbar__actions">
           <el-button @click="gatewayVisible = true">新增网关</el-button>
+          <el-button :loading="protocolReloading" @click="reloadGatewayProtocols">刷新协议目录</el-button>
           <el-button :disabled="selectedIds.length === 0" type="warning" @click="thresholdVisible = true">批量修改阈值</el-button>
         </div>
       </div>
 
       <el-table :data="sensors" v-loading="loading" @selection-change="handleSelectionChange">
         <el-table-column type="selection" width="48" />
-        <el-table-column prop="name" label="名称" min-width="180" />
+        <el-table-column label="名称" min-width="180">
+          <template #default="{ row }">
+            {{ getDisplaySensorName(row) }}
+          </template>
+        </el-table-column>
         <el-table-column prop="sensor_type" label="类型" width="120">
           <template #default="{ row }">
             {{ getSensorTypeText(row.sensor_type) }}
@@ -41,11 +46,24 @@
             {{ formatTime(row.last_value_time) }}
           </template>
         </el-table-column>
-        <el-table-column prop="room" label="机房" width="120" />
-        <el-table-column prop="location" label="位置" min-width="160" />
+        <el-table-column label="机房" width="120">
+          <template #default="{ row }">
+            {{ getDisplayRoomName(row.room) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="位置" min-width="160">
+          <template #default="{ row }">
+            {{ getDisplayLocationName(row.location) }}
+          </template>
+        </el-table-column>
         <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }">
             <el-tag :type="getStatusTag(row.status)">{{ getStatusText(row.status) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="校准" width="120">
+          <template #default="{ row }">
+            <el-tag :type="getCalibrationStatus(row).tagType">{{ getCalibrationStatus(row).label }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="220" fixed="right">
@@ -67,19 +85,42 @@
       <div class="gateway-list">
         <div v-for="gateway in gateways" :key="gateway.id" class="gateway-item">
           <div>
-            <div class="gateway-item__name">{{ gateway.name }}</div>
+            <div class="gateway-item__name">{{ getDisplayGatewayName(gateway) }}</div>
             <div class="gateway-item__meta">
               {{ gateway.device_type }} / {{ gateway.protocol_type }} / {{ gateway.ip || '-' }} / 最后活跃 {{ formatTime(gateway.last_seen) }}
             </div>
             <div class="gateway-item__meta">
-              最近轮询 {{ formatTime(gateway.last_poll_at) }} / {{ gateway.last_poll_status || '未轮询' }} / {{ gateway.last_poll_message || '-' }}
+              最近轮询 {{ formatTime(gateway.last_poll_at) }} / {{ getGatewayTaskStatusText(gateway.last_poll_status, '未轮询') }} / {{ gateway.last_poll_message || '-' }}
+            </div>
+            <div class="gateway-item__meta">
+              主动轮询 {{ isGatewayPollingSupported(gateway) ? '支持' : '不支持（当前协议为被动上报）' }}
+            </div>
+            <div class="gateway-item__meta">
+              采集状态
+              <el-tag size="small" :type="getGatewayCollectionTagType(gateway)">
+                {{ getGatewayCollectionDiagnostic(gateway).dataReady ? '采集就绪' : '采集未就绪' }}
+              </el-tag>
+            </div>
+            <div class="gateway-item__meta">
+              采集诊断：{{ getGatewayCollectionDiagnostic(gateway).summary }}
+            </div>
+            <div class="gateway-item__meta">
+              处理建议：{{ getGatewayCollectionDiagnostic(gateway).detail }}
             </div>
           </div>
           <div class="gateway-item__actions">
             <el-tag :type="gateway.status === 'online' ? 'success' : 'warning'">{{ gateway.status === 'online' ? '在线' : '离线' }}</el-tag>
             <el-button size="small" @click="testGatewayConnection(gateway.id)">连通性测试</el-button>
             <el-button size="small" @click="heartbeatGateway(gateway.id)">心跳刷新</el-button>
-            <el-button size="small" type="warning" @click="pollGateway(gateway.id)">轮询测试</el-button>
+            <el-button
+              size="small"
+              type="warning"
+              :disabled="!isGatewayPollingSupported(gateway)"
+              :title="getGatewayPollingHint(gateway)"
+              @click="pollGateway(gateway.id)"
+            >
+              轮询测试
+            </el-button>
             <el-button size="small" @click="openGatewayDetail(gateway.id)">详情</el-button>
           </div>
         </div>
@@ -117,8 +158,59 @@
         <el-form-item label="位置">
           <el-input v-model="form.location" />
         </el-form-item>
-        <el-form-item label="网关ID">
-          <el-input v-model="form.gateway_id" />
+        <el-form-item label="网关">
+          <el-select v-model="form.gateway_id" clearable filterable placeholder="选择网关">
+            <el-option
+              v-for="gateway in gateways"
+              :key="gateway.id"
+              :label="formatGatewayOptionLabel(gateway)"
+              :value="gateway.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="selectedSensorGatewayIsModbus" label="Modbus提示">
+          <el-alert
+            title="绑定 Modbus TCP 网关时，需要同时填写寄存器映射；否则网关在线也不会生成有效读数。"
+            type="warning"
+            :closable="false"
+            show-icon
+          />
+        </el-form-item>
+        <el-form-item v-if="selectedSensorGatewayIsModbus" label="寄存器" required>
+          <el-input v-model="form.modbus_mapping.register" placeholder="例如 40001" />
+        </el-form-item>
+        <el-form-item v-if="selectedSensorGatewayIsModbus" label="寄存器数量">
+          <el-input-number v-model="form.modbus_mapping.quantity" :min="1" :max="4" :step="1" />
+        </el-form-item>
+        <el-form-item v-if="selectedSensorGatewayIsModbus" label="数据类型">
+          <el-select v-model="form.modbus_mapping.data_type">
+            <el-option label="uint16" value="uint16" />
+            <el-option label="int16" value="int16" />
+            <el-option label="uint32" value="uint32" />
+            <el-option label="int32" value="int32" />
+            <el-option label="float32" value="float32" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="selectedSensorGatewayIsModbus" label="字序">
+          <el-select v-model="form.modbus_mapping.word_order">
+            <el-option label="big" value="big" />
+            <el-option label="little" value="little" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="selectedSensorGatewayIsModbus" label="字节序">
+          <el-select v-model="form.modbus_mapping.byte_order">
+            <el-option label="big" value="big" />
+            <el-option label="little" value="little" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="selectedSensorGatewayIsModbus" label="比例系数">
+          <el-input-number v-model="form.modbus_mapping.scale" :precision="3" :step="0.1" />
+        </el-form-item>
+        <el-form-item v-if="selectedSensorGatewayIsModbus" label="偏移量">
+          <el-input-number v-model="form.modbus_mapping.offset" :precision="3" :step="0.1" />
+        </el-form-item>
+        <el-form-item v-if="selectedSensorGatewayIsModbus" label="小数位">
+          <el-input-number v-model="form.modbus_mapping.precision" :min="0" :max="4" :step="1" />
         </el-form-item>
         <el-form-item label="警告下限">
           <el-input-number v-model="form.warning_low" :precision="1" />
@@ -131,6 +223,54 @@
         </el-form-item>
         <el-form-item label="严重上限">
           <el-input-number v-model="form.critical_high" :precision="1" />
+        </el-form-item>
+        <el-divider content-position="left">测点可靠性覆盖</el-divider>
+        <el-form-item label="告警确认次数">
+          <el-input-number v-model="form.confirmation_samples_override" :min="1" :max="20" placeholder="继承系统设置" />
+        </el-form-item>
+        <el-form-item label="恢复确认次数">
+          <el-input-number v-model="form.recovery_samples_override" :min="1" :max="20" placeholder="继承系统设置" />
+        </el-form-item>
+        <el-form-item label="恢复滞回">
+          <el-input-number v-model="form.hysteresis_override" :min="0" :max="100000" :step="0.1" :precision="2" placeholder="继承系统设置" />
+        </el-form-item>
+        <el-form-item label="最大变化率/分钟">
+          <el-input-number v-model="form.max_change_per_minute_override" :min="0" :max="100000" :step="0.1" :precision="2" placeholder="继承系统设置" />
+        </el-form-item>
+        <el-divider content-position="left">数据质量与校准</el-divider>
+        <el-form-item label="物理下限">
+          <el-input-number v-model="form.physical_min_value" :precision="3" />
+        </el-form-item>
+        <el-form-item label="物理上限">
+          <el-input-number v-model="form.physical_max_value" :precision="3" />
+        </el-form-item>
+        <el-form-item label="校准系数">
+          <el-input-number v-model="form.calibration_scale" :step="0.001" :precision="6" />
+        </el-form-item>
+        <el-form-item label="校准偏移">
+          <el-input-number v-model="form.calibration_offset" :step="0.001" :precision="6" />
+        </el-form-item>
+        <el-form-item label="校准版本">
+          <el-input v-model="form.calibration_version" />
+        </el-form-item>
+        <el-form-item label="校准时间">
+          <el-date-picker
+            v-model="form.calibrated_at"
+            type="datetime"
+            value-format="YYYY-MM-DDTHH:mm:ss"
+            placeholder="选择最近校准时间"
+          />
+        </el-form-item>
+        <el-form-item label="校准周期(天)">
+          <el-input-number v-model="form.calibration_interval_days" :min="1" :max="3650" />
+        </el-form-item>
+        <el-form-item label="映射质量">
+          <el-select v-model="form.register_mapping_quality">
+            <el-option label="已验证" value="verified" />
+            <el-option label="待验证" value="unverified" />
+            <el-option label="不适用" value="not_applicable" />
+            <el-option label="映射错误" value="mapping_error" />
+          </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -190,6 +330,14 @@
             <el-option v-for="item in gatewayProtocols" :key="item.key" :label="item.label" :value="item.key" />
           </el-select>
         </el-form-item>
+        <el-form-item label="协议提示">
+          <el-alert
+            :title="gatewayFormProtocolHint"
+            :type="gatewayForm.protocol_type === 'modbus-tcp' ? 'success' : 'warning'"
+            :closable="false"
+            show-icon
+          />
+        </el-form-item>
         <el-form-item label="协议示例">
           <el-button @click="applyProtocolTemplate">填充示例</el-button>
         </el-form-item>
@@ -211,20 +359,41 @@
 
     <el-dialog v-model="gatewayDetailVisible" title="网关详情" width="760px">
       <el-descriptions v-if="selectedGateway" :column="1" border>
-        <el-descriptions-item label="名称">{{ selectedGateway.name }}</el-descriptions-item>
+        <el-descriptions-item label="名称">{{ getDisplayGatewayName(selectedGateway) }}</el-descriptions-item>
         <el-descriptions-item label="协议">{{ selectedGateway.protocol_type }}</el-descriptions-item>
         <el-descriptions-item label="IP">{{ selectedGateway.ip || '-' }}</el-descriptions-item>
         <el-descriptions-item label="最后活跃">{{ formatTime(selectedGateway.last_seen) }}</el-descriptions-item>
         <el-descriptions-item label="最近轮询">{{ formatTime(selectedGateway.last_poll_at) }}</el-descriptions-item>
-        <el-descriptions-item label="轮询状态">{{ selectedGateway.last_poll_status || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="轮询状态">{{ getGatewayTaskStatusText(selectedGateway.last_poll_status) }}</el-descriptions-item>
         <el-descriptions-item label="轮询消息">{{ selectedGateway.last_poll_message || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="采集诊断">{{ selectedGatewayCollectionDiagnostic.summary }}</el-descriptions-item>
+        <el-descriptions-item label="处理建议">{{ selectedGatewayCollectionDiagnostic.detail }}</el-descriptions-item>
         <el-descriptions-item label="最近测试">{{ formatTime(selectedGateway.last_connection_test_at) }}</el-descriptions-item>
-        <el-descriptions-item label="测试状态">{{ selectedGateway.last_connection_test_status || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="测试状态">{{ getGatewayTaskStatusText(selectedGateway.last_connection_test_status) }}</el-descriptions-item>
         <el-descriptions-item label="测试消息">{{ selectedGateway.last_connection_test_message || '-' }}</el-descriptions-item>
         <el-descriptions-item label="协议配置">
           <pre class="gateway-detail__json">{{ prettyGatewayConfig }}</pre>
         </el-descriptions-item>
       </el-descriptions>
+
+      <div v-if="selectedGateway" class="gateway-sample">
+        <div class="gateway-sample__header">
+          <div>
+            <div class="gateway-sample__title">入站模拟样例</div>
+            <div class="gateway-sample__meta">
+              {{ selectedGatewayIngestSample.method }} {{ selectedGatewayIngestSample.endpoint }}
+            </div>
+          </div>
+          <div class="gateway-sample__actions">
+            <el-button size="small" type="primary" plain @click="copyGatewayIngestSample">复制 JSON</el-button>
+            <el-button size="small" type="primary" @click="copyGatewayIngestSampleCurl">复制 curl</el-button>
+          </div>
+        </div>
+        <div class="gateway-sample__guidance">{{ selectedGatewayIngestSample.guidance }}</div>
+        <pre class="gateway-detail__payload">{{ prettyGatewayIngestSample }}</pre>
+        <div class="gateway-sample__command-label">PowerShell curl.exe</div>
+        <pre class="gateway-detail__payload">{{ selectedGatewayIngestSampleCurl }}</pre>
+      </div>
 
       <div v-if="selectedGateway" class="gateway-detail__summary">
         <div class="gateway-summary-card">
@@ -266,7 +435,7 @@
 
       <div class="gateway-detail__events">
         <div v-for="event in gatewayPollEvents" :key="`${event.created_at}-${event.event_type}`" class="gateway-detail__event">
-          <div class="gateway-detail__event-title">{{ event.event_type }} / {{ event.status }} / {{ formatTime(event.created_at) }}</div>
+          <div class="gateway-detail__event-title">{{ getGatewayEventTypeText(event.event_type) }} / {{ getGatewayTaskStatusText(event.status) }} / {{ formatTime(event.created_at) }}</div>
           <div class="gateway-detail__event-message">{{ event.message || '-' }}</div>
           <pre v-if="event.payload && Object.keys(event.payload).length" class="gateway-detail__payload">{{ JSON.stringify(event.payload, null, 2) }}</pre>
         </div>
@@ -287,7 +456,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   ElAlert,
   ElButton,
@@ -309,16 +479,34 @@ import {
   ElTag,
   ElMessage
 } from 'element-plus'
-import { gatewayApi } from '@/utils/api'
+import { gatewayApi, systemApi } from '@/api'
 import { useSensorStore } from '@/stores/sensor'
 import { echarts } from '@/utils/echarts'
+import {
+  getDisplayLabel,
+  getDisplayLocationName,
+  getDisplayRoomName,
+  getDisplaySensorName
+} from '@/utils/monitorDisplay'
+import {
+  buildGatewayIngestSample,
+  buildGatewayCollectionDiagnostic,
+  formatGatewayIngestSampleCurl,
+  getGatewayHeartbeatSuccessMessage,
+  getGatewayPollSuccessMessage
+} from '@/utils/gatewayDiagnostics'
 
+const route = useRoute()
 const sensorStore = useSensorStore()
 const loading = computed(() => sensorStore.loading)
 const sensors = computed(() => sensorStore.sensors)
+const protocolReloading = ref(false)
 const selectedIds = ref([])
 const gateways = ref([])
 const gatewayProtocols = ref([])
+const gatewayProtocolsByKey = computed(() =>
+  Object.fromEntries((gatewayProtocols.value || []).map(item => [item.key, item]))
+)
 
 const dialogVisible = ref(false)
 const historyVisible = ref(false)
@@ -353,12 +541,36 @@ const gatewayForm = ref({
   ip: '',
   room: ''
 })
+
+const gatewayFormProtocolHint = computed(() => {
+  if (gatewayForm.value.protocol_type === 'modbus-tcp') {
+    return '适用于卓岚、串口服务器、PLC 等可主动轮询的 Modbus 设备。请填写 register_map，否则网关在线也不会生成温湿度读数。'
+  }
+  return '当前协议用于被动 HTTP JSON 上报。心跳在线不代表温湿度数据已接入；若现场是卓岚 Modbus 网关，请切换为 Modbus TCP。'
+})
 const thresholdPatch = ref({
   warning_low: null,
   warning_high: null,
   critical_low: null,
-  critical_high: null
+  critical_high: null,
+  confirmation_samples_override: null,
+  recovery_samples_override: null,
+  hysteresis_override: null,
+  max_change_per_minute_override: null
 })
+
+function createDefaultModbusMapping() {
+  return {
+    register: '',
+    quantity: 1,
+    data_type: 'uint16',
+    word_order: 'big',
+    byte_order: 'big',
+    scale: 1,
+    offset: 0,
+    precision: 1
+  }
+}
 
 const form = ref({
   name: '',
@@ -368,10 +580,19 @@ const form = ref({
   room: '',
   location: '',
   gateway_id: '',
+  modbus_mapping: createDefaultModbusMapping(),
   warning_low: null,
   warning_high: null,
   critical_low: null,
-  critical_high: null
+  critical_high: null,
+  physical_min_value: null,
+  physical_max_value: null,
+  calibration_scale: 1,
+  calibration_offset: 0,
+  calibration_version: '',
+  calibrated_at: null,
+  calibration_interval_days: 365,
+  register_mapping_quality: 'not_applicable'
 })
 
 function resetForm() {
@@ -383,12 +604,33 @@ function resetForm() {
     room: '',
     location: '',
     gateway_id: '',
+    modbus_mapping: createDefaultModbusMapping(),
     warning_low: null,
     warning_high: null,
     critical_low: null,
-    critical_high: null
+    critical_high: null,
+    confirmation_samples_override: null,
+    recovery_samples_override: null,
+    hysteresis_override: null,
+    max_change_per_minute_override: null,
+    physical_min_value: null,
+    physical_max_value: null,
+    calibration_scale: 1,
+    calibration_offset: 0,
+    calibration_version: '',
+    calibrated_at: null,
+    calibration_interval_days: 365,
+    register_mapping_quality: 'not_applicable'
   }
 }
+
+const selectedSensorGateway = computed(() =>
+  gateways.value.find(item => item.id === form.value.gateway_id) || null
+)
+
+const selectedSensorGatewayIsModbus = computed(() =>
+  String(selectedSensorGateway.value?.protocol_type || '').trim().toLowerCase() === 'modbus-tcp'
+)
 
 function handleSelectionChange(rows) {
   selectedIds.value = rows.map(item => item.id)
@@ -412,10 +654,26 @@ function editSensor(sensor) {
     room: sensor.room,
     location: sensor.location,
     gateway_id: sensor.gateway_id || '',
+    modbus_mapping: {
+      ...createDefaultModbusMapping(),
+      ...(sensor.modbus_mapping || {})
+    },
     warning_low: sensor.warning_low,
     warning_high: sensor.warning_high,
     critical_low: sensor.critical_low,
-    critical_high: sensor.critical_high
+    critical_high: sensor.critical_high,
+    confirmation_samples_override: sensor.confirmation_samples_override ?? null,
+    recovery_samples_override: sensor.recovery_samples_override ?? null,
+    hysteresis_override: sensor.hysteresis_override ?? null,
+    max_change_per_minute_override: sensor.max_change_per_minute_override ?? null,
+    physical_min_value: sensor.physical_min_value ?? null,
+    physical_max_value: sensor.physical_max_value ?? null,
+    calibration_scale: sensor.calibration_scale ?? 1,
+    calibration_offset: sensor.calibration_offset ?? 0,
+    calibration_version: sensor.calibration_version || '',
+    calibrated_at: sensor.calibrated_at || null,
+    calibration_interval_days: sensor.calibration_interval_days ?? 365,
+    register_mapping_quality: sensor.register_mapping_quality || 'not_applicable'
   }
   dialogVisible.value = true
 }
@@ -427,11 +685,15 @@ async function submitForm() {
   }
 
   try {
+    const payload = {
+      ...form.value,
+      modbus_mapping: selectedSensorGatewayIsModbus.value ? { ...form.value.modbus_mapping } : undefined
+    }
     if (isEdit.value) {
-      await sensorStore.updateSensor(editId.value, form.value)
+      await sensorStore.updateSensor(editId.value, payload)
       ElMessage.success('更新成功')
     } else {
-      await sensorStore.createSensor(form.value)
+      await sensorStore.createSensor(payload)
       ElMessage.success('添加成功')
     }
     dialogVisible.value = false
@@ -464,13 +726,78 @@ async function submitThresholdPatch() {
 
 async function loadGateways() {
   try {
-    gateways.value = await gatewayApi.getAll()
-    const protocolPayload = await gatewayApi.getProtocols()
+    const [gatewayItems, protocolPayload] = await Promise.all([
+      gatewayApi.getAll(),
+      gatewayApi.getProtocols()
+    ])
+    gateways.value = gatewayItems
     gatewayProtocols.value = protocolPayload.items || []
-  } catch {
-    gateways.value = []
+  } catch (error) {
+    if (gateways.value.length === 0) {
+      gateways.value = []
+    }
+    ElMessage.error(error.response?.data?.detail || '加载网关列表失败')
   }
 }
+
+async function reloadGatewayProtocols() {
+  protocolReloading.value = true
+  try {
+    await systemApi.reloadGatewayProtocols()
+    await loadGateways()
+    ElMessage.success('网关协议目录已刷新')
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '刷新协议目录失败')
+  } finally {
+    protocolReloading.value = false
+  }
+}
+
+function getGatewayProtocolDescriptor(target) {
+  const protocolType = typeof target === 'string' ? target : target?.protocol_type
+  return gatewayProtocolsByKey.value[protocolType] || null
+}
+
+function formatGatewayOptionLabel(gateway) {
+  const name = getDisplayGatewayName(gateway)
+  const ip = String(gateway?.ip || '').trim()
+  const protocol = String(gateway?.protocol_type || '').trim()
+  return [name, ip, protocol].filter(Boolean).join(' / ')
+}
+
+function getDisplayGatewayName(gateway = {}) {
+  return getDisplayLabel(gateway?.name, '未命名网关')
+}
+
+function isGatewayPollingSupported(target) {
+  const descriptor = getGatewayProtocolDescriptor(target)
+  if (descriptor && typeof descriptor.polling_supported === 'boolean') {
+    return descriptor.polling_supported
+  }
+  return false
+}
+
+function getGatewayPollingHint(target) {
+  const descriptor = getGatewayProtocolDescriptor(target)
+  if (descriptor?.polling_supported) {
+    return descriptor.polling_hint || '当前协议支持主动轮询。'
+  }
+  return descriptor?.polling_hint || '当前协议为被动上报，不支持主动轮询。'
+}
+
+function getGatewayCollectionDiagnostic(target) {
+  return buildGatewayCollectionDiagnostic(target, getGatewayProtocolDescriptor(target))
+}
+
+function getGatewayCollectionTagType(target) {
+  const severity = getGatewayCollectionDiagnostic(target).severity
+  const map = { success: 'success', warning: 'warning', danger: 'danger', info: 'info' }
+  return map[severity] || 'info'
+}
+
+const selectedGatewayCollectionDiagnostic = computed(() =>
+  buildGatewayCollectionDiagnostic(selectedGateway.value, getGatewayProtocolDescriptor(selectedGateway.value))
+)
 
 async function submitGateway() {
   try {
@@ -495,6 +822,12 @@ function applyProtocolTemplate() {
   gatewayForm.value.protocol_config_text = JSON.stringify(descriptor.config_template, null, 2)
 }
 
+watch(() => gatewayForm.value.device_type, (deviceType) => {
+  if (deviceType === 'modbus' && gatewayForm.value.protocol_type === 'http-json') {
+    gatewayForm.value.protocol_type = 'modbus-tcp'
+  }
+})
+
 async function testGatewayConnection(id) {
   try {
     const result = await gatewayApi.testConnection(id)
@@ -508,7 +841,7 @@ async function testGatewayConnection(id) {
 async function heartbeatGateway(id) {
   try {
     await gatewayApi.heartbeat(id)
-    ElMessage.success('已更新网关心跳')
+    ElMessage.success(getGatewayHeartbeatSuccessMessage())
     await loadGateways()
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || '网关心跳失败')
@@ -518,7 +851,7 @@ async function heartbeatGateway(id) {
 async function pollGateway(id) {
   try {
     await gatewayApi.poll(id)
-    ElMessage.success('已执行网关轮询')
+    ElMessage.success(getGatewayPollSuccessMessage())
     await Promise.all([loadGateways(), sensorStore.fetchSensors()])
     if (selectedGateway.value?.id === id) {
       await openGatewayDetail(id)
@@ -591,7 +924,7 @@ async function deleteSensor(id) {
 
 async function viewHistory(sensor) {
   historyVisible.value = true
-  historyDialogTitle.value = `${sensor.name} - 24小时历史数据`
+  historyDialogTitle.value = `${getDisplaySensorName(sensor)} - 24小时历史数据`
   await nextTick()
 
   try {
@@ -607,7 +940,7 @@ async function viewHistory(sensor) {
       xAxis: { type: 'time' },
       yAxis: { type: 'value', name: sensor.unit || '' },
       series: [{
-        name: sensor.name,
+        name: getDisplaySensorName(sensor),
         type: 'line',
         smooth: true,
         data: history
@@ -626,6 +959,26 @@ function formatTime(value) {
     return '-'
   }
   return new Date(value).toLocaleString('zh-CN')
+}
+
+function getCalibrationStatus(sensor) {
+  if (!sensor?.calibrated_at) {
+    return { label: '未设置', tagType: 'info' }
+  }
+  const calibratedAt = new Date(sensor.calibrated_at)
+  if (Number.isNaN(calibratedAt.getTime())) {
+    return { label: '数据错误', tagType: 'danger' }
+  }
+  const intervalDays = Math.max(1, Number(sensor.calibration_interval_days || 365))
+  const dueAt = new Date(calibratedAt.getTime() + intervalDays * 86400000)
+  const remainingDays = (dueAt.getTime() - Date.now()) / 86400000
+  if (remainingDays < 0) {
+    return { label: '已逾期', tagType: 'danger' }
+  }
+  if (remainingDays <= 30) {
+    return { label: '即将到期', tagType: 'warning' }
+  }
+  return { label: '有效', tagType: 'success' }
 }
 
 function getSensorTypeText(type) {
@@ -653,13 +1006,94 @@ function getStatusText(status) {
   return map[status] || status
 }
 
+function getGatewayTaskStatusText(status, emptyText = '-') {
+  const normalized = String(status || '').trim().toLowerCase()
+  if (!normalized) {
+    return emptyText
+  }
+  const map = {
+    success: '成功',
+    error: '失败',
+    pending: '待处理',
+    running: '进行中'
+  }
+  return map[normalized] || status
+}
+
+function getGatewayEventTypeText(eventType) {
+  const normalized = String(eventType || '').trim().toLowerCase()
+  const map = {
+    poll: '轮询',
+    connection_test: '连通性测试'
+  }
+  return map[normalized] || eventType || '-'
+}
+
 const prettyGatewayConfig = computed(() =>
   selectedGateway.value?.protocol_config ? JSON.stringify(selectedGateway.value.protocol_config, null, 2) : '-'
 )
 
+const selectedGatewayIngestSample = computed(() =>
+  buildGatewayIngestSample(selectedGateway.value, getGatewayProtocolDescriptor(selectedGateway.value))
+)
+
+const prettyGatewayIngestSample = computed(() =>
+  JSON.stringify(selectedGatewayIngestSample.value.payload, null, 2)
+)
+
+function getBrowserOrigin() {
+  if (typeof window === 'undefined') {
+    return ''
+  }
+  return window.location?.origin || ''
+}
+
+const selectedGatewayIngestSampleCurl = computed(() =>
+  formatGatewayIngestSampleCurl(selectedGatewayIngestSample.value, {
+    baseUrl: getBrowserOrigin()
+  })
+)
+
+async function copyGatewayIngestSample() {
+  const sample = selectedGatewayIngestSample.value
+  const text = [
+    `${sample.method} ${sample.endpoint}`,
+    '',
+    JSON.stringify(sample.payload, null, 2)
+  ].join('\n')
+
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('入站模拟样例已复制')
+  } catch {
+    ElMessage.warning('浏览器不支持自动复制，请手动复制样例')
+  }
+}
+
+async function copyGatewayIngestSampleCurl() {
+  try {
+    await navigator.clipboard.writeText(selectedGatewayIngestSampleCurl.value)
+    ElMessage.success('入站模拟 curl 命令已复制')
+  } catch {
+    ElMessage.warning('浏览器不支持自动复制，请手动复制 curl 命令')
+  }
+}
+
 onMounted(() => {
   sensorStore.fetchSensors()
   loadGateways()
+})
+
+onActivated(() => {
+  sensorStore.fetchSensors()
+  loadGateways()
+})
+
+watch(() => route.fullPath, (fullPath) => {
+  if (fullPath === '/sensors') {
+    sensorStore.fetchSensors()
+    loadGateways()
+  }
 })
 </script>
 
@@ -766,6 +1200,47 @@ onMounted(() => {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-top: 16px;
+}
+
+.gateway-sample {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.gateway-sample__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.gateway-sample__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.gateway-sample__title {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.gateway-sample__meta,
+.gateway-sample__guidance {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.gateway-sample__command-label {
+  margin-top: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
 }
 
 .gateway-summary-card {

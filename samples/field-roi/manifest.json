@@ -6,6 +6,7 @@
     {
       "id": "indicator-green-on",
       "roi_type": "indicator",
+      "challenge_tags": ["fixed_camera", "nominal", "lighting_stable", "green_indicator"],
       "image": "images/indicator_on.png",
       "roi": {
         "id": "indicator-run",
@@ -24,6 +25,7 @@
     {
       "id": "indicator-green-off",
       "roi_type": "indicator",
+      "challenge_tags": ["fixed_camera", "nominal", "lighting_stable", "green_indicator"],
       "image": "images/indicator_off.png",
       "roi": {
         "id": "indicator-run",
@@ -42,6 +44,7 @@
     {
       "id": "indicator-green-blink",
       "roi_type": "indicator",
+      "challenge_tags": ["fixed_camera", "state_transition", "lighting_stable", "green_indicator"],
       "frames": [
         "images/indicator_blink_01_on.png",
         "images/indicator_blink_02_off.png"
@@ -61,8 +64,66 @@
       }
     },
     {
+      "id": "indicator-green-on-low-light",
+      "roi_type": "indicator",
+      "challenge_tags": ["fixed_camera", "low_light", "view_angle", "green_indicator"],
+      "image": "images/indicator_on_low_light.png",
+      "roi": {
+        "id": "indicator-run",
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96,
+        "hsv_lower": [35, 60, 60],
+        "hsv_upper": [95, 255, 255],
+        "brightness_min": 40
+      },
+      "expected": {
+        "state": "on"
+      }
+    },
+    {
+      "id": "indicator-green-on-glare",
+      "roi_type": "indicator",
+      "challenge_tags": ["fixed_camera", "glare", "green_indicator"],
+      "image": "images/indicator_on_glare.png",
+      "roi": {
+        "id": "indicator-run",
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96,
+        "hsv_lower": [35, 60, 60],
+        "hsv_upper": [95, 255, 255],
+        "brightness_min": 40
+      },
+      "expected": {
+        "state": "on"
+      }
+    },
+    {
+      "id": "indicator-green-on-occlusion",
+      "roi_type": "indicator",
+      "challenge_tags": ["fixed_camera", "occlusion", "green_indicator"],
+      "image": "images/indicator_on_occlusion.png",
+      "roi": {
+        "id": "indicator-run",
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96,
+        "hsv_lower": [35, 60, 60],
+        "hsv_upper": [95, 255, 255],
+        "brightness_min": 40
+      },
+      "expected": {
+        "state": "on"
+      }
+    },
+    {
       "id": "meter-analog-low",
       "roi_type": "meter",
+      "challenge_tags": ["fixed_camera", "analog_pointer", "low_reading", "red_pointer_default_hsv"],
       "image": "images/meter_low.png",
       "roi": {
         "id": "meter-line-current",
@@ -92,6 +153,7 @@
     {
       "id": "meter-analog-mid",
       "roi_type": "meter",
+      "challenge_tags": ["fixed_camera", "analog_pointer", "normal_reading", "red_pointer_default_hsv"],
       "image": "images/meter_mid.png",
       "roi": {
         "id": "meter-line-current",
@@ -119,8 +181,99 @@
       }
     },
     {
+      "id": "meter-analog-mid-low-light",
+      "roi_type": "meter",
+      "challenge_tags": ["fixed_camera", "analog_pointer", "normal_reading", "low_light", "red_pointer_default_hsv"],
+      "image": "images/meter_mid_low_light.png",
+      "roi": {
+        "id": "meter-line-current",
+        "x": 0,
+        "y": 0,
+        "width": 220,
+        "height": 220,
+        "meter_type": "analog",
+        "scale_min": 0,
+        "scale_max": 100,
+        "threshold_min": 20,
+        "threshold_max": 80,
+        "center_x": 110,
+        "center_y": 110,
+        "angle_min": 0,
+        "angle_max": 90,
+        "needle_hsv_lower": [],
+        "needle_hsv_upper": []
+      },
+      "expected": {
+        "state": "normal",
+        "value": 50,
+        "tolerance": 3,
+        "scale_span": 100
+      }
+    },
+    {
+      "id": "meter-analog-mid-glare",
+      "roi_type": "meter",
+      "challenge_tags": ["fixed_camera", "analog_pointer", "normal_reading", "glare", "view_angle", "cabinet_type_power_distribution", "red_pointer_default_hsv"],
+      "image": "images/meter_mid_glare.png",
+      "roi": {
+        "id": "meter-line-current",
+        "x": 0,
+        "y": 0,
+        "width": 220,
+        "height": 220,
+        "meter_type": "analog",
+        "scale_min": 0,
+        "scale_max": 100,
+        "threshold_min": 20,
+        "threshold_max": 80,
+        "center_x": 110,
+        "center_y": 110,
+        "angle_min": 0,
+        "angle_max": 90,
+        "needle_hsv_lower": [],
+        "needle_hsv_upper": []
+      },
+      "expected": {
+        "state": "normal",
+        "value": 50,
+        "tolerance": 5,
+        "scale_span": 100
+      }
+    },
+    {
+      "id": "meter-analog-mid-blue-pointer",
+      "roi_type": "meter",
+      "challenge_tags": ["fixed_camera", "analog_pointer", "normal_reading", "blue_pointer"],
+      "image": "images/meter_mid_blue_pointer.png",
+      "roi": {
+        "id": "meter-line-current",
+        "x": 0,
+        "y": 0,
+        "width": 220,
+        "height": 220,
+        "meter_type": "analog",
+        "scale_min": 0,
+        "scale_max": 100,
+        "threshold_min": 20,
+        "threshold_max": 80,
+        "center_x": 110,
+        "center_y": 110,
+        "angle_min": 0,
+        "angle_max": 90,
+        "needle_hsv_lower": [100, 80, 80],
+        "needle_hsv_upper": [130, 255, 255]
+      },
+      "expected": {
+        "state": "normal",
+        "value": 50,
+        "tolerance": 3,
+        "scale_span": 100
+      }
+    },
+    {
       "id": "meter-analog-high",
       "roi_type": "meter",
+      "challenge_tags": ["fixed_camera", "analog_pointer", "high_reading", "red_pointer_default_hsv"],
       "image": "images/meter_high.png",
       "roi": {
         "id": "meter-line-current",
@@ -148,9 +301,270 @@
       }
     },
     {
+      "id": "meter-digital-1234",
+      "roi_type": "meter",
+      "challenge_tags": ["fixed_camera", "digital_display", "seven_segment", "bright_digits", "normal_reading"],
+      "image": "images/meter_digital_1234.png",
+      "roi": {
+        "id": "meter-digital-current",
+        "x": 0,
+        "y": 0,
+        "width": 172,
+        "height": 78,
+        "meter_type": "digital",
+        "scale_min": 0,
+        "scale_max": 200,
+        "threshold_min": 50,
+        "threshold_max": 180,
+        "digital_decimal_places": 1,
+        "digital_scale": 1,
+        "digital_offset": 0,
+        "digital_polarity": "bright"
+      },
+      "expected": {
+        "state": "normal",
+        "value": 123.4,
+        "tolerance": 0.1,
+        "scale_span": 200
+      }
+    },
+    {
+      "id": "meter-digital-decimal-98-7",
+      "roi_type": "meter",
+      "challenge_tags": ["fixed_camera", "digital_display", "seven_segment", "bright_digits", "decimal_point", "normal_reading"],
+      "image": "images/meter_digital_decimal_98_7.png",
+      "roi": {
+        "id": "meter-digital-voltage",
+        "x": 0,
+        "y": 0,
+        "width": 150,
+        "height": 78,
+        "meter_type": "digital",
+        "scale_min": 0,
+        "scale_max": 150,
+        "threshold_min": 50,
+        "threshold_max": 120,
+        "digital_decimal_places": 0,
+        "digital_scale": 1,
+        "digital_offset": 0,
+        "digital_polarity": "bright"
+      },
+      "expected": {
+        "state": "normal",
+        "value": 98.7,
+        "tolerance": 0.1,
+        "scale_span": 150
+      }
+    },
+    {
+      "id": "meter-digital-field-thermo2-temp",
+      "roi_type": "meter",
+      "challenge_tags": ["fixed_camera", "digital_display", "red_led", "field_sample", "decimal_point", "digit_merge", "weak_last_digit"],
+      "image": "images/thermo2_meter_temp.png",
+      "roi": {
+        "id": "meter-digital-thermo2-temp",
+        "x": 0,
+        "y": 0,
+        "width": 82,
+        "height": 42,
+        "meter_type": "digital",
+        "digital_polarity": "bright",
+        "digital_min_digits": 3,
+        "digital_max_digits": 3,
+        "digital_require_decimal_point": true,
+        "digital_value_min": 0,
+        "digital_value_max": 60,
+        "digital_display_crop_x": 0.25,
+        "digital_display_crop_y": 0.25,
+        "digital_display_crop_width": 0.45,
+        "digital_display_crop_height": 0.35,
+        "ocr_enabled": true,
+        "ocr_backend": "red_led_segment_field_v2",
+        "ocr_min_confidence": 0.55
+      },
+      "expected": {
+        "state": "normal",
+        "value": 24.7,
+        "tolerance": 1.0,
+        "scale_span": 60
+      }
+    },
+    {
+      "id": "meter-digital-field-thermo2-humidity",
+      "roi_type": "meter",
+      "challenge_tags": ["fixed_camera", "digital_display", "green_led", "field_sample", "decimal_point", "digit_merge", "weak_last_digit"],
+      "image": "images/thermo2_meter_humidity.png",
+      "roi": {
+        "id": "meter-digital-thermo2-humidity",
+        "x": 0,
+        "y": 0,
+        "width": 82,
+        "height": 42,
+        "meter_type": "digital",
+        "digital_polarity": "bright",
+        "digital_min_digits": 3,
+        "digital_max_digits": 3,
+        "digital_require_decimal_point": true,
+        "digital_value_min": 0,
+        "digital_value_max": 100,
+        "digital_display_crop_x": 0.12,
+        "digital_display_crop_y": 0.02,
+        "digital_display_crop_width": 0.65,
+        "digital_display_crop_height": 0.40,
+        "ocr_enabled": true,
+        "ocr_backend": "green_led_segment_field_v2",
+        "ocr_min_confidence": 0.55
+      },
+      "expected": {
+        "state": "normal",
+        "value": 32.7,
+        "tolerance": 1.0,
+        "scale_span": 100
+      }
+    },
+    {
+      "id": "meter-digital-red-char-window-34ae",
+      "roi_type": "meter",
+      "challenge_tags": ["fixed_camera", "digital_display", "red_led", "field_sample", "multi_field", "status_glyph", "unit_glyph", "char_window"],
+      "image": "../../tmp/three_new/34ae59ae-8cad-42c8-b5bb-200dcffe1473.png",
+      "optional_asset": true,
+      "roi": {
+        "id": "meter-digital-red-char-window-34ae",
+        "x": 0,
+        "y": 0,
+        "width": 149,
+        "height": 64,
+        "meter_type": "digital",
+        "sub_displays": [
+          {
+            "name": "status",
+            "x": 0.00,
+            "y": 0.08,
+            "width": 0.20,
+            "height": 0.80,
+            "ocr_enabled": true,
+            "ocr_backend": "red_led_status_glyph_field_v1",
+            "ocr_min_confidence": 0.25,
+            "ocr_digits_only": false,
+            "field_text_only": true,
+            "digital_polarity": "bright"
+          },
+          {
+            "name": "value",
+            "x": 0.24,
+            "y": 0.12,
+            "width": 0.58,
+            "height": 0.72,
+            "ocr_enabled": true,
+            "ocr_backend": "red_led_char_window_field_v1",
+            "ocr_min_confidence": 0.5,
+            "digital_polarity": "bright",
+            "digital_require_decimal_point": true,
+            "digital_min_digits": 3,
+            "digital_max_digits": 3,
+            "is_primary": true
+          },
+          {
+            "name": "unit",
+            "x": 0.82,
+            "y": 0.10,
+            "width": 0.16,
+            "height": 0.70,
+            "ocr_enabled": true,
+            "ocr_backend": "red_led_unit_glyph_field_v1",
+            "ocr_min_confidence": 0.2,
+            "ocr_digits_only": false,
+            "field_text_only": true,
+            "digital_polarity": "bright"
+          }
+        ]
+      },
+      "expected": {
+        "state": "normal",
+        "value": 61.9,
+        "tolerance": 0.1,
+        "status_text": "A",
+        "unit_text": "C",
+        "scale_span": 100
+      }
+    },
+    {
       "id": "switch-selector-auto",
       "roi_type": "switch",
+      "challenge_tags": ["fixed_camera", "selector_angle", "nominal", "auto_state"],
       "image": "images/switch_auto.png",
+      "roi": {
+        "id": "switch-mode",
+        "x": 0,
+        "y": 0,
+        "width": 120,
+        "height": 120,
+        "detect_mode": "angle",
+        "center_x": 60,
+        "center_y": 60,
+        "states": [
+          {"code": "auto", "label": "自动", "angle": 90},
+          {"code": "manual", "label": "手动", "angle": 270}
+        ],
+        "normal_state": "auto"
+      },
+      "expected": {
+        "state": "auto"
+      }
+    },
+    {
+      "id": "switch-selector-auto-occlusion",
+      "roi_type": "switch",
+      "challenge_tags": ["fixed_camera", "selector_angle", "nominal", "occlusion", "auto_state"],
+      "image": "images/switch_auto_occlusion.png",
+      "roi": {
+        "id": "switch-mode",
+        "x": 0,
+        "y": 0,
+        "width": 120,
+        "height": 120,
+        "detect_mode": "angle",
+        "center_x": 60,
+        "center_y": 60,
+        "states": [
+          {"code": "auto", "label": "自动", "angle": 90},
+          {"code": "manual", "label": "手动", "angle": 270}
+        ],
+        "normal_state": "auto"
+      },
+      "expected": {
+        "state": "auto"
+      }
+    },
+    {
+      "id": "switch-selector-auto-glare",
+      "roi_type": "switch",
+      "challenge_tags": ["fixed_camera", "selector_angle", "nominal", "glare", "view_angle", "cabinet_type_pump_control", "auto_state"],
+      "image": "images/switch_auto_glare.png",
+      "roi": {
+        "id": "switch-mode",
+        "x": 0,
+        "y": 0,
+        "width": 120,
+        "height": 120,
+        "detect_mode": "angle",
+        "center_x": 60,
+        "center_y": 60,
+        "states": [
+          {"code": "auto", "label": "自动", "angle": 90},
+          {"code": "manual", "label": "手动", "angle": 270}
+        ],
+        "normal_state": "auto"
+      },
+      "expected": {
+        "state": "auto"
+      }
+    },
+    {
+      "id": "switch-selector-auto-label-nearby",
+      "roi_type": "switch",
+      "challenge_tags": ["fixed_camera", "selector_angle", "nominal", "label_nearby", "auto_state"],
+      "image": "images/switch_auto_label_nearby.png",
       "roi": {
         "id": "switch-mode",
         "x": 0,
@@ -173,6 +587,7 @@
     {
       "id": "switch-selector-manual",
       "roi_type": "switch",
+      "challenge_tags": ["fixed_camera", "selector_angle", "normal_state_deviation", "manual_state"],
       "image": "images/switch_manual.png",
       "roi": {
         "id": "switch-mode",
@@ -196,6 +611,7 @@
     {
       "id": "water-floor-dry",
       "roi_type": "water_leak",
+      "challenge_tags": ["fixed_camera", "baseline_reference", "dry_floor", "lighting_stable"],
       "image": "images/water_dry.png",
       "baseline_image": "images/water_baseline.png",
       "roi": {
@@ -212,10 +628,68 @@
       }
     },
     {
+      "id": "water-floor-dry-shadow",
+      "roi_type": "water_leak",
+      "challenge_tags": ["fixed_camera", "baseline_reference", "dry_floor", "shadow_change"],
+      "image": "images/water_dry_shadow.png",
+      "baseline_image": "images/water_baseline.png",
+      "roi": {
+        "id": "water-floor",
+        "x": 0,
+        "y": 0,
+        "width": 128,
+        "height": 96,
+        "diff_threshold": 20,
+        "change_ratio_threshold": 0.12
+      },
+      "expected": {
+        "state": "dry"
+      }
+    },
+    {
+      "id": "water-floor-dry-low-light",
+      "roi_type": "water_leak",
+      "challenge_tags": ["fixed_camera", "baseline_reference", "dry_floor", "low_light"],
+      "image": "images/water_dry_low_light.png",
+      "baseline_image": "images/water_baseline_low_light.png",
+      "roi": {
+        "id": "water-floor",
+        "x": 0,
+        "y": 0,
+        "width": 128,
+        "height": 96,
+        "diff_threshold": 20,
+        "change_ratio_threshold": 0.12
+      },
+      "expected": {
+        "state": "dry"
+      }
+    },
+    {
       "id": "water-floor-wet",
       "roi_type": "water_leak",
+      "challenge_tags": ["fixed_camera", "baseline_reference", "wet_floor", "lighting_stable"],
       "image": "images/water_wet.png",
       "baseline_image": "images/water_baseline.png",
+      "roi": {
+        "id": "water-floor",
+        "x": 0,
+        "y": 0,
+        "width": 128,
+        "height": 96,
+        "diff_threshold": 20,
+        "change_ratio_threshold": 0.12
+      },
+      "expected": {
+        "state": "wet"
+      }
+    },
+    {
+      "id": "water-floor-wet-glare",
+      "roi_type": "water_leak",
+      "challenge_tags": ["fixed_camera", "baseline_reference", "wet_floor", "glare", "view_angle"],
+      "image": "images/water_wet_glare.png",
+      "baseline_image": "images/water_baseline_glare.png",
       "roi": {
         "id": "water-floor",
         "x": 0,

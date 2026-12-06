@@ -33,6 +33,12 @@ const VALID_WATER_ACCEPTANCE_FOCUS = new Set([
   'roi'
 ])
 
+const WATER_ACCEPTANCE_ISSUE_LABELS = {
+  baseline_file_missing: '基线文件缺失',
+  baseline_missing: '待采集基线',
+  no_roi: '未配置积水 ROI',
+}
+
 function firstValue(value) {
   return Array.isArray(value) ? value[0] : value
 }
@@ -85,6 +91,12 @@ function normalizeWaterAcceptanceFocus(value) {
 function normalizeWaterAcceptanceIssue(value) {
   const issueCode = firstValue(value)
   return typeof issueCode === 'string' ? issueCode.trim() : ''
+}
+
+function getWaterAcceptanceIssueLabel(issueCode, issueLabel = '') {
+  const normalizedCode = normalizeWaterAcceptanceIssue(issueCode)
+  const normalizedLabel = normalizeWaterAcceptanceIssue(issueLabel)
+  return WATER_ACCEPTANCE_ISSUE_LABELS[normalizedCode] || normalizedLabel
 }
 
 export function buildWaterAcceptanceRouteQuery({
@@ -151,6 +163,34 @@ export function buildWaterAcceptanceReportRefreshRoute({
     waterReportId: reportId,
     extraQuery
   })
+}
+
+export function buildWaterAcceptanceReportRefreshRouteForRoom(room = {}, extraQuery = {}) {
+  const roomName = normalizeWaterAcceptanceRoom(room?.room_name)
+  const reportId = normalizeWaterAcceptanceReportId(room?.latest_report_id)
+
+  return buildWaterAcceptanceReportRefreshRoute({
+    room: roomName,
+    reportId,
+    extraQuery
+  })
+}
+
+export function getWaterAcceptanceRouteAction(query = {}) {
+  const action = normalizeWaterAcceptanceAction(query.waterAction)
+  const reportId = normalizeWaterAcceptanceReportId(query.waterReportId)
+
+  if (action === 'refresh_report' && reportId) {
+    return {
+      type: action,
+      reportId
+    }
+  }
+
+  return {
+    type: '',
+    reportId: ''
+  }
 }
 
 export function parseWaterAcceptanceRemediationQuery(query = {}) {
@@ -224,7 +264,7 @@ function normalizeWaterAcceptanceRemediationTarget(target = {}) {
     roi_name: normalizeWaterAcceptanceRoom(target.roi_name),
     roi_type: normalizeWaterAcceptanceRoiType(target.roi_type) || 'water_leak',
     issue_code: normalizeWaterAcceptanceIssue(target.issue_code),
-    issue_label: normalizeWaterAcceptanceIssue(target.issue_label),
+    issue_label: getWaterAcceptanceIssueLabel(target.issue_code, target.issue_label),
     room_name: normalizeWaterAcceptanceRoom(target.room_name)
   }
 }

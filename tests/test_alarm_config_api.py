@@ -228,3 +228,26 @@ def test_update_config_persists_water_acceptance_report_retention_count(client):
 
     persisted = SystemConfig.from_json(Path(main.get_config_path()).read_text(encoding="utf-8"))
     assert persisted.water_acceptance_report_retention_count == 35
+
+
+def test_update_config_persists_alarm_quality_policy(client):
+    response = client.put(
+        "/api/config",
+        json={
+            "alarm_correlation_require_category_match": False,
+            "alarm_delivery_require_confirmation": True,
+            "alarm_delivery_confirmation_alarm_types": [" fire ", "smoke", ""],
+            "alarm_false_positive_recommendation_min_reviews": "5",
+            "alarm_false_positive_recommendation_rate": "0.75",
+            "alarm_false_positive_recommendation_window_days": "45",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["alarm_correlation_require_category_match"] is False
+    assert payload["alarm_delivery_require_confirmation"] is True
+    assert payload["alarm_delivery_confirmation_alarm_types"] == ["fire", "smoke"]
+    assert payload["alarm_false_positive_recommendation_min_reviews"] == 5
+    assert payload["alarm_false_positive_recommendation_rate"] == 0.75
+    assert payload["alarm_false_positive_recommendation_window_days"] == 45

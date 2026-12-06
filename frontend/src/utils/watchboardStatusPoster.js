@@ -1,3 +1,8 @@
+import {
+  getDisplayLocationName,
+  getDisplayRoomName
+} from './monitorDisplay.js'
+
 const STATUS_TEXT = {
   analyzing: '分析中',
   online: '在线待命',
@@ -93,14 +98,14 @@ export function buildWatchboardPosterState(camera = {}, snapshotState = null) {
   const riskSummary = camera?.offline_risk_reason || ''
 
   const metaItems = [
-    { label: '房间', value: camera?.room || '未分组' },
-    { label: '位置', value: camera?.location || '位置未配置' },
-    { label: '最后帧', value: camera?.last_frame_at || '-' },
-    { label: '最后分析', value: camera?.last_analyze_at || '-' }
+    { label: '房间', value: getDisplayRoomName(camera?.room), isTime: false },
+    { label: '位置', value: getDisplayLocationName(camera?.location), isTime: false },
+    { label: '最后帧', value: camera?.last_frame_at || '', isTime: true },
+    { label: '最后分析', value: camera?.last_analyze_at || '', isTime: true }
   ]
 
   if (frameReadFailures > 0) {
-    metaItems.push({ label: '读取失败', value: `${frameReadFailures} 次` })
+    metaItems.push({ label: '读取失败', value: `${frameReadFailures} 次`, isTime: false })
   }
 
   return {

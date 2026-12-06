@@ -63,9 +63,9 @@ def _sample_water_leak_acceptance_report():
             ],
         },
         "checklist": [
-            {"id": "dry_baseline", "label": "Dry baseline captured", "status": "pass", "note": ""},
-            {"id": "wet_alarm", "label": "Wet sample alarm verified", "status": "pass", "note": ""},
-            {"id": "dry_recovery", "label": "Dry recovery verified", "status": "pending", "note": "待下午复测"},
+            {"id": "dry_baseline", "label": "干态基线已采集", "status": "pass", "note": ""},
+            {"id": "wet_alarm", "label": "湿态样本报警已核验", "status": "pass", "note": ""},
+            {"id": "dry_recovery", "label": "干态恢复已核验", "status": "pending", "note": "待下午复测"},
         ],
         "rows": [
             {
@@ -76,7 +76,7 @@ def _sample_water_leak_acceptance_report():
                 "roi_id": "roi-1",
                 "roi_name": "排水沟 ROI",
                 "baseline_status": "captured",
-                "baseline_status_text": "Captured",
+                "baseline_status_text": "已采集",
                 "baseline_captured_at": "2026-04-29T11:45:00",
                 "diff_threshold": 18,
                 "change_ratio_threshold": 0.25,
@@ -144,7 +144,9 @@ def test_water_leak_acceptance_report_history_supports_list_detail_and_download(
     )
     assert markdown_download.status_code == 200
     assert "text/markdown" in markdown_download.headers["content-type"]
-    assert "Water Leak Acceptance Report" in markdown_download.text
+    assert "积水验收报告" in markdown_download.text
+    assert "总体状态" in markdown_download.text
+    assert "已采集" in markdown_download.text
 
     pdf_download = client.get(
         f"/api/cameras/bulk/water-leak-acceptance-reports/{report_id}/download/pdf"

@@ -24,6 +24,12 @@ def test_camera_config_defaults_detect_types_from_risk_profile():
     assert config.detect_types == ["fire", "smoke", "intrusion"]
 
 
+def test_camera_config_keeps_detect_types_empty_for_custom_profile():
+    config = CameraConfig(room_type="custom", risk_profile="custom", detect_types=[])
+
+    assert config.detect_types == []
+
+
 def test_recommended_detect_types_for_mixed_risk_profile():
     assert recommended_detect_types_for_profile("mixed_risk") == [
         "fire",
@@ -111,6 +117,28 @@ def test_create_camera_api_returns_room_type_risk_profile_and_recommended_detect
     assert payload["config"]["room_type"] == "air_conditioning"
     assert payload["config"]["risk_profile"] == "mixed_risk"
     assert payload["config"]["detect_types"] == ["fire", "smoke", "water_leak", "intrusion"]
+
+
+def test_create_camera_api_preserves_empty_detect_types_for_custom_camera(client):
+    created = client.post(
+        "/api/cameras",
+        json={
+            "name": "camera-api-custom-no-detect",
+            "ip": "192.0.2.66",
+            "config": {
+                "room_type": "custom",
+                "risk_profile": "custom",
+                "detect_types": [],
+            },
+        },
+    )
+
+    payload = created.json()
+
+    assert created.status_code == 200
+    assert payload["config"]["room_type"] == "custom"
+    assert payload["config"]["risk_profile"] == "custom"
+    assert payload["config"]["detect_types"] == []
 
 
 def test_bulk_upsert_preserves_camera_risk_profile_config(tmp_path):

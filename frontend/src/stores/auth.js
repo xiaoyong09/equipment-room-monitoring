@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { authApi } from '@/utils/api'
+import { authApi } from '@/api'
 
 export const useAuthStore = defineStore('auth', () => {
   const initialized = ref(false)
@@ -59,6 +59,13 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function markExpired() {
+    authEnabled.value = true
+    authenticated.value = false
+    username.value = ''
+    initialized.value = true
+  }
+
   return {
     initialized,
     loading,
@@ -67,6 +74,7 @@ export const useAuthStore = defineStore('auth', () => {
     username,
     initialize,
     login,
-    logout
+    logout,
+    markExpired
   }
 })

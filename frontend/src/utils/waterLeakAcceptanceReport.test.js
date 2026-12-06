@@ -63,10 +63,10 @@ test('buildWaterLeakAcceptanceReport aggregates summary rows and checklist resul
       ],
     },
     checklist: [
-      { id: 'dry_baseline', label: 'Dry baseline captured', status: 'pass' },
-      { id: 'wet_alarm', label: 'Wet sample alarm verified', status: 'pass' },
-      { id: 'dry_recovery', label: 'Dry recovery verified', status: 'pass' },
-      { id: 'baseline_warning', label: 'Baseline warnings cleared', status: 'pass' },
+      { id: 'dry_baseline', label: '干态基线已采集', status: 'pass' },
+      { id: 'wet_alarm', label: '湿态样本报警已核验', status: 'pass' },
+      { id: 'dry_recovery', label: '干态恢复已核验', status: 'pass' },
+      { id: 'baseline_warning', label: '基线告警已清除', status: 'pass' },
     ],
   })
 
@@ -79,6 +79,13 @@ test('buildWaterLeakAcceptanceReport aggregates summary rows and checklist resul
   assert.equal(report.checklist.length, 4)
   assert.equal(report.rows[1].roi_name, 'South Floor')
   assert.equal(report.metadata.operator, 'field-user')
+})
+
+test('createDefaultWaterLeakAcceptanceChecklist uses Chinese operator-facing labels', () => {
+  assert.deepEqual(
+    createDefaultWaterLeakAcceptanceChecklist().map(item => item.label),
+    ['干态基线已采集', '湿态样本报警已核验', '干态恢复已核验', '基线告警已清除']
+  )
 })
 
 test('buildWaterLeakAcceptanceReport marks manual pending when checklist is incomplete', () => {
@@ -106,8 +113,8 @@ test('buildWaterLeakAcceptanceReport marks manual pending when checklist is inco
       ],
     },
     checklist: [
-      { id: 'dry_baseline', label: 'Dry baseline captured', status: 'pass' },
-      { id: 'wet_alarm', label: 'Wet sample alarm verified', status: 'pending' },
+      { id: 'dry_baseline', label: '干态基线已采集', status: 'pass' },
+      { id: 'wet_alarm', label: '湿态样本报警已核验', status: 'pending' },
     ],
   })
 
@@ -151,13 +158,17 @@ test('renderWaterLeakAcceptanceReportMarkdown includes summary and checklist sec
 
   const markdown = renderWaterLeakAcceptanceReportMarkdown(report)
 
-  assert.match(markdown, /# Water Leak Acceptance Report/)
-  assert.match(markdown, /Overall Status: `fail`/)
-  assert.match(markdown, /## Checklist/)
-  assert.match(markdown, /Dry baseline captured/)
-  assert.match(markdown, /## ROI Summary/)
+  assert.match(markdown, /# 积水验收报告/)
+  assert.match(markdown, /总体状态：`不通过`/)
+  assert.match(markdown, /报告名称：`Pump Room Batch A`/)
+  assert.match(markdown, /机房名称：`Pump Room`/)
+  assert.match(markdown, /## 核查清单/)
+  assert.match(markdown, /- 干态基线已采集 \[不通过\]/)
+  assert.match(markdown, /已选摄像头数：`1`/)
+  assert.match(markdown, /## ROI 汇总/)
   assert.match(markdown, /Pump Camera 1/)
-  assert.match(markdown, /Missing Baseline File/)
+  assert.match(markdown, /基线文件缺失/)
+  assert.doesNotMatch(markdown, /Report Name|Room Name|Overall Status|selected_camera_count|Missing Baseline File|\[fail\]|\[pass\]|\[pending\]/)
 })
 
 test('restoreWaterLeakAcceptanceDraft rehydrates saved report content for later editing', () => {
@@ -197,8 +208,8 @@ test('restoreWaterLeakAcceptanceDraft rehydrates saved report content for later 
         ],
       },
       checklist: [
-        { id: 'dry_baseline', label: 'Dry baseline captured', status: 'pass', note: '' },
-        { id: 'wet_alarm', label: 'Wet sample alarm verified', status: 'pending', note: 'Need night retest' },
+        { id: 'dry_baseline', label: '干态基线已采集', status: 'pass', note: '' },
+        { id: 'wet_alarm', label: '湿态样本报警已核验', status: 'pending', note: '需要夜间复测' },
       ],
     },
   })
@@ -206,7 +217,7 @@ test('restoreWaterLeakAcceptanceDraft rehydrates saved report content for later 
   assert.equal(restored.reportId, 'wla-20260429T133000Z-abcdef12')
   assert.equal(restored.checkedAt, '2026-04-29T13:30:00Z')
   assert.equal(restored.metadata.room_name, 'Pump Room')
-  assert.equal(restored.checklist[1].note, 'Need night retest')
+  assert.equal(restored.checklist[1].note, '需要夜间复测')
   assert.equal(restored.commissioningSummary.items[0].camera_name, 'Pump Camera 1')
 })
 
@@ -226,8 +237,8 @@ test('buildWaterLeakAcceptanceRefreshDraft keeps prior metadata and checklist wh
           notes: 'Reuse the previous notes.',
         },
         checklist: [
-          { id: 'dry_baseline', label: 'Dry baseline captured', status: 'pass', note: '' },
-          { id: 'wet_alarm', label: 'Wet sample alarm verified', status: 'pending', note: 'Need night retest' },
+          { id: 'dry_baseline', label: '干态基线已采集', status: 'pass', note: '' },
+          { id: 'wet_alarm', label: '湿态样本报警已核验', status: 'pending', note: '需要夜间复测' },
         ],
       },
     },
@@ -260,6 +271,6 @@ test('buildWaterLeakAcceptanceRefreshDraft keeps prior metadata and checklist wh
   assert.equal(refreshed.checkedAt, '2026-04-30T08:00:00Z')
   assert.equal(refreshed.metadata.report_name, 'Pump Room Batch A')
   assert.equal(refreshed.metadata.operator, 'field-user')
-  assert.equal(refreshed.checklist[1].note, 'Need night retest')
+  assert.equal(refreshed.checklist[1].note, '需要夜间复测')
   assert.equal(refreshed.commissioningSummary.items[0].camera_name, 'Pump Camera 9')
 })

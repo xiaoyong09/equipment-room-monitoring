@@ -1,0 +1,19 @@
+{
+  "model_name": "fire-smoke-hybrid-r2-v1-cpu",
+  "model_path": "H:\\设备机房监控系统\\assets\\models\\registry\\fire-smoke-hybrid-r2-v1-cpu\\weights\\best.pt",
+  "evaluated_at": "2026-06-01T16:14:33.401198+00:00",
+  "evaluation_set": {
+    "path": "H:\\设备机房监控系统\\samples\\vision-eval\\manifest.json",
+    "sample_count": 5,
+    "label_counts": {
+      "fire": 1,
+      "smoke": 1,
+      "water": 2,
+      "intrusion": 1
+    }
+  },
+  "dry_run": false,
+  "mAP50": 0.12363286887965741,
+  "precision": 0.2508648131114428,
+  "recall": 0.18366487455197134
+}

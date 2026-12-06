@@ -45,8 +45,8 @@ def test_alert_callback_ignores_unknown_detection_labels():
         def __init__(self):
             self.created = []
 
-        def create_alarm(self, alarm, cooldown=0):
-            self.created.append((alarm, cooldown))
+        def create_alarm(self, alarm, cooldown=0, *, dedupe_open=False):
+            self.created.append((alarm, cooldown, dedupe_open))
             return True
 
     alarms = FakeAlarmService()

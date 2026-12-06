@@ -1,0 +1,19 @@
+{
+  "key": "runtime-demo",
+  "label": "Runtime Demo",
+  "description": "Demo runtime protocol plugin that accepts sensor reports from payload.sensors.",
+  "config_template": {
+    "notes": "Demo only. Replace runtime_adapter.py with the real protocol integration.",
+    "payload_example": {
+      "reported_at": "2026-01-01T00:00:00",
+      "sensors": []
+    }
+  },
+  "polling_supported": false,
+  "polling_hint": "Demo plugin is ingest-only.",
+  "plugin_name": "runtime-demo-pack",
+  "implementation_status": "sample",
+  "enabled": true,
+  "adapter_file": "runtime_adapter.py",
+  "adapter_class": "RuntimeDemoGatewayAdapter"
+}

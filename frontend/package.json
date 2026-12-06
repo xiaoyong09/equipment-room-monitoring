@@ -5,16 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && python ../scripts/write_frontend_build_manifest.py --dist ./dist --source ./src",
+    "build": "vite build && powershell -NoProfile -ExecutionPolicy Bypass -File ..\\scripts\\write_frontend_build_manifest.ps1 -ProjectRoot .. -Dist .\\frontend\\dist -Source .\\frontend\\src",
     "preview": "vite preview",
     "lint": "eslint .",
-    "test:unit": "node --test src/utils/roiRealtime.test.js src/utils/watchboardStatusPoster.test.js src/utils/alarmDetail.test.js src/utils/alarmDispatchConfig.test.js src/utils/waterLeakCommissioning.test.js src/utils/waterLeakAcceptanceReport.test.js src/utils/waterAcceptanceRouteQuery.test.js src/utils/modelRegistry.test.js src/utils/systemHealth.test.js"
+    "test:unit": "node --test src/utils/cameraRiskProfiles.test.js src/utils/annotationWorkspace.test.js src/utils/roiRealtime.test.js src/utils/roiRecognitionServicePreview.test.js src/utils/roiFieldCalibration.test.js src/views/ExternalRoiRecognitionPreview.test.js src/utils/realtimeConnection.test.js src/composables/useIntervalRefresh.test.js src/api/index.test.js src/utils/watchboardStatusPoster.test.js src/utils/monitorDisplay.test.js src/utils/alarmDetail.test.js src/utils/alarmDispatchConfig.test.js src/utils/waterLeakCommissioning.test.js src/utils/waterLeakAcceptanceReport.test.js src/utils/audioOfflineValidationReport.test.js src/utils/audioOfflineValidationFlow.test.js src/utils/audioStreamDiagnostics.test.js src/utils/waterAcceptanceRouteQuery.test.js src/utils/modelRegistry.test.js src/utils/systemHealth.test.js src/utils/gatewayDiagnostics.test.js src/utils/voiceStatus.test.js src/utils/alarmStats.test.js src/utils/alarmNotificationStats.test.js src/utils/operationsHealth.test.js"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
     "axios": "^1.6.7",
     "dayjs": "^1.11.10",
-    "echarts": "^5.5.0",
+    "echarts": "^6.1.0",
     "element-plus": "^2.6.1",
     "pinia": "^2.1.7",
     "vue": "^3.4.21",

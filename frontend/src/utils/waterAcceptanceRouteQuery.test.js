@@ -108,6 +108,56 @@ test('buildWaterAcceptanceReportRefreshRoute carries room and source report cont
   )
 })
 
+test('buildWaterAcceptanceReportRefreshRouteForRoom uses latest stale report context', () => {
+  assert.equal(typeof waterAcceptanceRouteQuery.buildWaterAcceptanceReportRefreshRouteForRoom, 'function')
+
+  assert.deepEqual(
+    waterAcceptanceRouteQuery.buildWaterAcceptanceReportRefreshRouteForRoom({
+      room_name: 'Pump Room A',
+      latest_report_id: 'report-10',
+      report_needs_refresh: true
+    }, {
+      debug: '1',
+      room: 'Old Room',
+      waterView: 'history'
+    }),
+    {
+      path: '/cameras',
+      query: {
+        debug: '1',
+        room: 'Pump Room A',
+        waterAction: 'refresh_report',
+        waterReportId: 'report-10'
+      }
+    }
+  )
+})
+
+test('getWaterAcceptanceRouteAction exposes refresh report actions only when a source report exists', () => {
+  assert.equal(typeof waterAcceptanceRouteQuery.getWaterAcceptanceRouteAction, 'function')
+
+  assert.deepEqual(
+    waterAcceptanceRouteQuery.getWaterAcceptanceRouteAction({
+      waterAction: 'refresh_report',
+      waterReportId: ' report-10 '
+    }),
+    {
+      type: 'refresh_report',
+      reportId: 'report-10'
+    }
+  )
+
+  assert.deepEqual(
+    waterAcceptanceRouteQuery.getWaterAcceptanceRouteAction({
+      waterAction: 'refresh_report'
+    }),
+    {
+      type: '',
+      reportId: ''
+    }
+  )
+})
+
 test('buildWaterAcceptanceRemediationRoute returns a camera detail route with remediation query context', () => {
   assert.equal(typeof waterAcceptanceRouteQuery.buildWaterAcceptanceRemediationRoute, 'function')
 
@@ -165,7 +215,7 @@ test('buildWaterAcceptanceRemediationQueueState exposes current, previous, and n
       roi_name: 'Drain File Missing',
       roi_type: 'water_leak',
       issue_code: 'baseline_file_missing',
-      issue_label: 'Baseline file missing',
+      issue_label: '基线文件缺失',
       room_name: 'Pump Room A'
     },
     {
@@ -175,7 +225,7 @@ test('buildWaterAcceptanceRemediationQueueState exposes current, previous, and n
       roi_name: 'Drain Missing',
       roi_type: 'water_leak',
       issue_code: 'baseline_missing',
-      issue_label: 'Baseline missing',
+      issue_label: '待采集基线',
       room_name: 'Pump Room A'
     },
     {
@@ -185,7 +235,7 @@ test('buildWaterAcceptanceRemediationQueueState exposes current, previous, and n
       roi_name: '',
       roi_type: 'water_leak',
       issue_code: 'no_roi',
-      issue_label: 'No water ROI configured',
+      issue_label: '未配置积水 ROI',
       room_name: 'Pump Room A'
     }
   ]
@@ -224,7 +274,7 @@ test('buildWaterAcceptanceRemediationCompletionState marks a target resolved and
       roi_name: 'Drain Missing',
       roi_type: 'water_leak',
       issue_code: 'baseline_missing',
-      issue_label: 'Baseline missing',
+      issue_label: '待采集基线',
       room_name: 'Pump Room A'
     },
     {
@@ -234,7 +284,7 @@ test('buildWaterAcceptanceRemediationCompletionState marks a target resolved and
       roi_name: '',
       roi_type: 'water_leak',
       issue_code: 'no_roi',
-      issue_label: 'No water ROI configured',
+      issue_label: '未配置积水 ROI',
       room_name: 'Pump Room A'
     }
   ]
@@ -264,7 +314,7 @@ test('buildWaterAcceptanceRemediationCompletionState marks a target resolved and
         roi_name: '',
         roi_type: 'water_leak',
         issue_code: 'baseline_file_missing',
-        issue_label: '',
+        issue_label: '基线文件缺失',
         room_name: 'Pump Room A'
       }
     }
@@ -296,7 +346,7 @@ test('buildWaterAcceptanceRemediationCompletionState reports room clear when no 
         roi_name: '',
         roi_type: 'water_leak',
         issue_code: 'baseline_file_missing',
-        issue_label: '',
+        issue_label: '基线文件缺失',
         room_name: 'Pump Room A'
       },
       roomCleared: true
@@ -314,7 +364,7 @@ test('buildWaterAcceptanceRemediationCompletionState keeps roomCleared false whi
         roi_name: 'Drain Missing',
         roi_type: 'water_leak',
         issue_code: 'baseline_missing',
-        issue_label: 'Baseline missing',
+        issue_label: '待采集基线',
         room_name: 'Pump Room A'
       }
     ],

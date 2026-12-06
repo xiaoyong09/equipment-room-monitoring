@@ -1,0 +1,143 @@
+{
+  "ok": true,
+  "base_url": "http://127.0.0.1:57163",
+  "health": {
+    "ok": true,
+    "service": "roi-recognition-service",
+    "schema_version": "roi.v1",
+    "persistent_state": false,
+    "capabilities": {
+      "meter": [
+        "heuristic_brightness",
+        "opencv_digital_segment_optional",
+        "opencv_analog_pointer_optional"
+      ],
+      "indicator": [
+        "heuristic_brightness",
+        "opencv_hsv_optional"
+      ],
+      "switch": [
+        "heuristic_left_right",
+        "opencv_angle_endpoint_optional"
+      ]
+    },
+    "optional_dependencies": {
+      "opencv": false
+    }
+  },
+  "status": {
+    "ok": true,
+    "configured": true,
+    "url": "http://127.0.0.1:57163",
+    "health": {
+      "ok": true,
+      "service": "roi-recognition-service",
+      "schema_version": "roi.v1",
+      "persistent_state": false,
+      "capabilities": {
+        "meter": [
+          "heuristic_brightness",
+          "opencv_digital_segment_optional",
+          "opencv_analog_pointer_optional"
+        ],
+        "indicator": [
+          "heuristic_brightness",
+          "opencv_hsv_optional"
+        ],
+        "switch": [
+          "heuristic_left_right",
+          "opencv_angle_endpoint_optional"
+        ]
+      },
+      "optional_dependencies": {
+        "opencv": false
+      }
+    }
+  },
+  "request_summary": {
+    "schema_version": "roi.v1",
+    "item_count": 3,
+    "roi_types": [
+      "meter",
+      "indicator",
+      "switch"
+    ]
+  },
+  "response": {
+    "ok": true,
+    "configured": true,
+    "url": "http://127.0.0.1:57163",
+    "result": {
+      "schema_version": "roi.v1",
+      "items": [
+        {
+          "schema_version": "roi.v1",
+          "roi_id": "smoke-meter",
+          "roi_type": "meter",
+          "state": "high",
+          "value": 86.3,
+          "display_value": "86.3A",
+          "confidence": 0.869,
+          "is_abnormal": true,
+          "diagnostic_message": "",
+          "evidence": {
+            "avg_brightness": 220.0,
+            "min_brightness": 220.0,
+            "max_brightness": 220.0,
+            "left_brightness": 220.0,
+            "right_brightness": 220.0,
+            "pixel_count": 16.0
+          }
+        },
+        {
+          "schema_version": "roi.v1",
+          "roi_id": "smoke-indicator",
+          "roi_type": "indicator",
+          "state": "on",
+          "value": 235.0,
+          "display_value": "on",
+          "confidence": 0.921,
+          "is_abnormal": true,
+          "diagnostic_message": "",
+          "evidence": {
+            "avg_brightness": 235.0,
+            "min_brightness": 235.0,
+            "max_brightness": 235.0,
+            "left_brightness": 235.0,
+            "right_brightness": 235.0,
+            "pixel_count": 16.0
+          }
+        },
+        {
+          "schema_version": "roi.v1",
+          "roi_id": "smoke-switch",
+          "roi_type": "switch",
+          "state": "auto",
+          "state_label": "auto",
+          "value": "auto",
+          "display_value": "auto",
+          "confidence": 0.98,
+          "is_abnormal": false,
+          "diagnostic_message": "",
+          "evidence": {
+            "avg_brightness": 135.0,
+            "min_brightness": 40.0,
+            "max_brightness": 230.0,
+            "left_brightness": 40.0,
+            "right_brightness": 230.0,
+            "pixel_count": 16.0
+          }
+        }
+      ],
+      "errors": [],
+      "ok": true
+    }
+  },
+  "failures": [],
+  "isolation": {
+    "writes_business_data": false,
+    "uses_http_only": true,
+    "imports_visionos_modules": false,
+    "uses_synthetic_image": true
+  }
+}

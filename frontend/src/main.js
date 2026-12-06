@@ -52,7 +52,16 @@ provideGlobalConfig({ locale: zhCn }, app, true)
 
 router.beforeEach(async (to) => {
   const authStore = useAuthStore(pinia)
-  await authStore.initialize()
+  try {
+    await authStore.initialize()
+  } catch {
+    // Keep the app navigable when the auth probe fails so local debugging
+    // does not degrade into a blank screen.
+    if (!to.meta.public) {
+      return { name: 'Login', query: { redirect: to.fullPath } }
+    }
+    return true
+  }
 
   if (authStore.authEnabled && !authStore.authenticated && !to.meta.public) {
     return { name: 'Login', query: { redirect: to.fullPath } }

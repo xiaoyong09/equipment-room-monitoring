@@ -26,8 +26,9 @@ def test_sensor_threshold_report_creates_alarm_and_broadcasts_event(client, monk
     assert create_response.status_code == 200
     sensor_id = create_response.json()["id"]
 
-    report_response = client.post(f"/api/sensors/{sensor_id}/report", json={"value": 36})
-    assert report_response.status_code == 200
+    for _ in range(3):
+        report_response = client.post(f"/api/sensors/{sensor_id}/report", json={"value": 36})
+        assert report_response.status_code == 200
     body = report_response.json()
     assert body["alarm"] is not None
     assert body["alarm"]["alarm_type"] == "temp_high"

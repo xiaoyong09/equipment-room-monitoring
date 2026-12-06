@@ -2,10 +2,12 @@
   <div class="watchboard">
     <div class="watchboard__header">
       <div>
-        <div class="watchboard__eyebrow">Operations Watchboard</div>
+        <div class="watchboard__eyebrow">运维值守看板</div>
         <h1>机房值守大屏</h1>
+        <div class="watchboard__hint">当前为独立大屏模式。AI工具和声纹监测位于物业运营工作台内。</div>
       </div>
       <div class="watchboard__actions">
+        <el-button plain @click="router.push('/')">返回运营工作台</el-button>
         <el-select v-model="watchboardConfig.watchboard_priority_mode" class="watchboard__select" @change="refresh">
           <el-option label="风险优先" value="risk_first" />
           <el-option label="分析中优先" value="analyzing_first" />
@@ -40,7 +42,7 @@
         </el-select>
         <el-select v-model="watchboardConfig.watchboard_saved_room" class="watchboard__select" clearable @change="refresh">
           <el-option label="全部机房" value="" />
-          <el-option v-for="room in watchboardRooms" :key="room" :label="room" :value="room" />
+          <el-option v-for="room in watchboardRooms" :key="room.value" :label="room.label" :value="room.value" />
         </el-select>
         <el-button @click="refresh">刷新</el-button>
         <el-button @click="saveCurrentRule">保存当前规则</el-button>
@@ -109,8 +111,8 @@
             </div>
           </div>
           <div class="snapshot-meta">
-            <div class="snapshot-meta__title">{{ card.camera.name }}</div>
-            <div class="snapshot-meta__detail">{{ card.camera.room || '未分组' }} / 状态 {{ card.camera.status }} / 最后一帧 {{ formatTime(card.camera.last_frame_at) }}</div>
+            <div class="snapshot-meta__title">{{ getDisplayCameraName(card.camera) }}</div>
+            <div class="snapshot-meta__detail">{{ getDisplayRoomName(card.camera.room) }} / 状态 {{ getCameraStatusText(card.camera) }} / 最后一帧 {{ formatTime(card.camera.last_frame_at) }}</div>
             <div class="snapshot-meta__cta">查看详情 -></div>
           </div>
         </RouterLink>
@@ -144,7 +146,7 @@
         <div class="watch-list">
           <div v-for="camera in riskyCameras" :key="camera.id" class="watch-item">
             <div>
-              <div class="watch-item__name">{{ camera.name }}</div>
+              <div class="watch-item__name">{{ getDisplayCameraName(camera) }}</div>
               <div class="watch-item__meta">最后一帧 {{ formatTime(camera.last_frame_at) }}</div>
             </div>
             <el-tag type="danger">{{ getWatchboardRiskTypeLabel(camera.offline_risk_code || camera.status) }}</el-tag>
@@ -164,14 +166,14 @@
         <div class="watch-list">
           <div v-for="sensor in riskySensors" :key="sensor.id" class="watch-item">
             <div>
-              <div class="watch-item__name">{{ sensor.name }}</div>
-              <div class="watch-item__meta">最后上报 {{ formatTime(sensor.last_value_time) }}</div>
+              <div class="watch-item__name">{{ getDisplaySensorName(sensor) }}</div>
+              <div class="watch-item__meta">{{ getDisplayRoomName(sensor.room) }} / 最后上报 {{ formatTime(sensor.last_value_time) }}</div>
             </div>
             <el-tag type="warning">风险</el-tag>
           </div>
           <div v-for="gateway in riskyGateways" :key="gateway.id" class="watch-item">
             <div>
-              <div class="watch-item__name">{{ gateway.name }}</div>
+              <div class="watch-item__name">{{ getDisplayGatewayName(gateway) }}</div>
               <div class="watch-item__meta">最后活跃 {{ formatTime(gateway.last_seen) }}</div>
             </div>
             <el-tag type="danger">网关风险</el-tag>
@@ -185,12 +187,23 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElButton, ElEmpty, ElMessage, ElOption, ElSelect, ElTag } from 'element-plus'
 import { useAlarmStore } from '@/stores/alarm'
-import { cameraApi, systemApi } from '@/utils/api'
+import { cameraApi, systemApi } from '@/api'
 import { useOperationsStore } from '@/stores/operations'
 import { createSingleFlightRunner } from '@/utils/roiRealtime'
 import { DEFAULT_WATCHBOARD_VIEW } from '@/utils/watchboardQuery'
+import { getCameraStatusText } from '@/utils/cameraRiskProfiles'
+import {
+  filterDisplayCameras,
+  getDisplayCameraName,
+  getDisplayLabel,
+  getDisplayRoomName,
+  getDisplaySensorName,
+  sortDisplayCameras,
+  sortDisplaySensors
+} from '@/utils/monitorDisplay'
 import {
   buildWatchboardFilterScopeHint,
   buildWatchboardRiskHeadline,
@@ -204,24 +217,34 @@ import {
 
 const alarmStore = useAlarmStore()
 const operationsStore = useOperationsStore()
+const router = useRouter()
 
 const overview = computed(() => operationsStore.overview)
 const pendingAlarms = computed(() => alarmStore.pendingAlarms)
 const recentAlarms = computed(() => alarmStore.alarms.slice(0, 8))
-const allRiskyCameras = computed(() => (overview.value.cameras || []).filter(item => item.is_offline_risk))
-const riskySensors = computed(() => (overview.value.sensors || []).filter(item => item.is_offline_risk))
+const displayCameras = computed(() => sortDisplayCameras(filterDisplayCameras(overview.value.cameras || [])))
+const allRiskyCameras = computed(() => displayCameras.value.filter(item => item.is_offline_risk))
+const displaySensors = computed(() => sortDisplaySensors(overview.value.sensors || []))
+const riskySensors = computed(() => displaySensors.value.filter(item => item.is_offline_risk))
 const riskyGateways = computed(() => (overview.value.gateways || []).filter(item => item.is_offline_risk))
 const totalOfflineRisks = computed(() =>
-  Number(overview.value.offline_risks?.camera_count || 0) +
+  Number(allRiskyCameras.value.length || 0) +
   Number(overview.value.offline_risks?.sensor_count || 0) +
   Number(overview.value.offline_risks?.gateway_count || 0)
 )
 
 const watchboardConfig = ref({ ...DEFAULT_WATCHBOARD_VIEW })
 
-const watchboardRooms = computed(() =>
-  [...new Set((overview.value.cameras || []).map(item => item.room).filter(Boolean))]
-)
+const watchboardRooms = computed(() => {
+  const rooms = new Map()
+  for (const camera of displayCameras.value) {
+    const value = String(camera.room || '').trim()
+    if (value && !rooms.has(value)) {
+      rooms.set(value, { value, label: getDisplayRoomName(value) })
+    }
+  }
+  return [...rooms.values()]
+})
 
 const riskyCameras = computed(() =>
   allRiskyCameras.value.filter((item) => matchesWatchboardRiskType(item, watchboardConfig.value.watchboard_risk_type_filter))
@@ -251,7 +274,7 @@ const sensorGatewayEmptyText = computed(() =>
 )
 
 const baseCameras = computed(() => {
-  let items = [...(overview.value.cameras || [])]
+  let items = [...displayCameras.value]
   if (watchboardConfig.value.watchboard_saved_room) {
     items = items.filter(item => item.room === watchboardConfig.value.watchboard_saved_room)
   }
@@ -307,7 +330,7 @@ const groupedPages = computed(() => {
     for (const statusKey of statusOrder) {
       const cameras = sortByPriority(baseCameras.value.filter(item => item.status === statusKey))
       if (cameras.length) {
-        groups.push({ groupLabel: `状态 ${statusKey}`, cameras })
+        groups.push({ groupLabel: `状态 ${getCameraStatusText(statusKey)}`, cameras })
       }
     }
   } else {
@@ -357,7 +380,7 @@ const currentSnapshotCards = computed(() =>
         ...poster,
         metaItems: poster.metaItems.map((item) => ({
           ...item,
-          value: item.label.startsWith('最后') ? formatTime(item.value) : item.value
+          value: item.isTime ? formatTime(item.value) : item.value
         }))
       }
     }
@@ -441,7 +464,11 @@ function formatTime(value) {
   if (!value) {
     return '-'
   }
-  return new Date(value).toLocaleString('zh-CN')
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return '-'
+  }
+  return date.toLocaleString('zh-CN')
 }
 
 function formatDisk(value) {
@@ -460,14 +487,22 @@ function getStatusText(status) {
   return map[status] || status
 }
 
+function getDisplayGatewayName(gateway = {}) {
+  return getDisplayLabel(gateway?.name, '未命名网关')
+}
+
 async function toggleFullscreen() {
-  if (!document.fullscreenElement) {
-    await document.documentElement.requestFullscreen()
-    isFullscreen.value = true
-    return
+  try {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen()
+      isFullscreen.value = true
+      return
+    }
+    await document.exitFullscreen()
+    isFullscreen.value = false
+  } catch {
+    ElMessage.warning('当前浏览器未允许全屏显示，请检查浏览器权限或手动使用全屏模式。')
   }
-  await document.exitFullscreen()
-  isFullscreen.value = false
 }
 
 function syncFullscreenState() {
@@ -508,7 +543,7 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 .watchboard {
-  min-height: 100%;
+  min-height: 100vh;
   padding: 12px;
   color: #e2e8f0;
   background:
@@ -541,6 +576,12 @@ onUnmounted(() => {
   text-transform: uppercase;
   font-size: 12px;
   color: #94a3b8;
+}
+
+.watchboard__hint {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #cbd5e1;
 }
 
 .watchboard__actions {

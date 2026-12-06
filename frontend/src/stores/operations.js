@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { operationsApi, systemApi } from '@/utils/api'
+import { operationsApi, systemApi } from '@/api'
 
 export const useOperationsStore = defineStore('operations', () => {
   const loading = ref(false)

@@ -14,6 +14,25 @@ $WarningPreference = 'SilentlyContinue'
 $OutputEncoding = [Console]::OutputEncoding
 $env:PYTHONIOENCODING = 'utf-8'
 
+function Resolve-PreferredPythonExe {
+    param(
+        [string]$ProjectRoot
+    )
+
+    $candidates = @(
+        (Join-Path $ProjectRoot '.venv\Scripts\python.exe'),
+        (Join-Path $ProjectRoot 'python-runtime\python.exe')
+    )
+
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) {
+            return $candidate
+        }
+    }
+
+    return (Get-Command python).Source
+}
+
 function Wait-ServiceState {
     param(
         [string]$Name,
@@ -81,10 +100,11 @@ $restore = $null
 $configPath = $null
 $frontendDist = $null
 $result = $null
+$pythonExe = Resolve-PreferredPythonExe -ProjectRoot $projectRoot
 
 try {
-    $backup = python .\scripts\backup_runtime_state.py --include-model --include-frontend | ConvertFrom-Json
-    $restore = python .\scripts\restore_runtime_state.py $backup.backup_dir $RestoreRoot --overwrite | ConvertFrom-Json
+    $backup = & $pythonExe .\scripts\backup_runtime_state.py --include-model --include-frontend | ConvertFrom-Json
+    $restore = & $pythonExe .\scripts\restore_runtime_state.py $backup.backup_dir $RestoreRoot --overwrite | ConvertFrom-Json
 
     $configPath = $restore.restored_paths.config
     $frontendDist = $restore.restored_paths.frontend_dist

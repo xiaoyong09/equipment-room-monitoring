@@ -52,7 +52,7 @@ def main() -> int:
         frontend_dist=args.frontend_dist or None,
         python_runtime_root=args.python_runtime_root or None,
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(result, indent=2))
     return 0
 
 

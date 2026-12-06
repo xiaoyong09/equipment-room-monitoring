@@ -41,10 +41,13 @@ test('buildWatchboardPosterState returns standby poster content for online non-a
   assert.equal(poster.statusText, '在线待命')
   assert.equal(poster.reasonText, '当前未处于分析中，暂无实时快照')
   assert.equal(poster.showRiskBadge, false)
-  assert.deepEqual(poster.metaItems.slice(0, 2), [
-    { label: '房间', value: 'A01' },
-    { label: '位置', value: 'North Rack' }
-  ])
+  assert.deepEqual(
+    poster.metaItems.slice(0, 2).map(({ label, value, isTime }) => ({ label, value, isTime })),
+    [
+      { label: '房间', value: 'A01', isTime: false },
+      { label: '位置', value: 'North Rack', isTime: false }
+    ]
+  )
 })
 
 test('buildWatchboardPosterState marks unavailable analyzing snapshots as warning posters', () => {

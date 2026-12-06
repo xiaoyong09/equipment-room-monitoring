@@ -31,7 +31,7 @@
       <div class="setup-checks">
         <div v-for="row in healthRows" :key="row.key" class="setup-check">
           <span>{{ row.label }}</span>
-          <el-tag :type="row.ok ? 'success' : 'danger'" size="small">{{ row.ok ? 'OK' : 'FAIL' }}</el-tag>
+          <el-tag :type="row.ok ? 'success' : 'danger'" size="small">{{ row.ok ? '正常' : '异常' }}</el-tag>
         </div>
       </div>
     </div>
@@ -42,7 +42,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElButton, ElForm, ElFormItem, ElInput, ElMessage, ElOption, ElSelect, ElTag } from 'element-plus'
-import { systemApi } from '@/utils/api'
+import { systemApi } from '@/api'
 import { buildHealthRows } from '@/utils/systemHealth'
 
 const router = useRouter()

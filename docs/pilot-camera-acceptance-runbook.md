@@ -160,7 +160,38 @@ python .\scripts\replay_roi_samples.py `
   --output-dir .\logs\roi-sample-replay
 ```
 
-样本规范见 `.\samples\field-roi\README.md`。当前样本覆盖指示灯 `on/off/blink`、仪表 `low/normal/high`、开关 `auto/manual`、积水 `dry/wet`；报告会输出每个样本的识别结果，并单独给出仪表绝对误差、满量程误差百分比和失败原因。
+样本规范见 `.\samples\field-roi\README.md`。当前样本覆盖指示灯 `on/off/blink`、仪表 `low/normal/high`、开关 `auto/manual`、积水 `dry/wet`；报告会输出每个样本的识别结果，并单独给出仪表绝对误差、满量程误差百分比、状态准确率、混淆矩阵，以及 `coverage_gaps` 提示还缺哪些挑战样本（例如反光、遮挡、低照度）。
+
+如果现场已经拿到新的脱敏 ROI 截图，不需要手工改 `manifest.json`，可以直接复用现有样本的 ROI 配置模板导入：
+
+```powershell
+python .\scripts\append_field_roi_sample.py `
+  --source-image C:\field\redacted\switch_auto_001.png `
+  --sample-id switch-field-001 `
+  --roi-type switch `
+  --expected-state auto `
+  --template-sample-id switch-selector-auto `
+  --challenge-tags fixed_camera,label_nearby,field_deidentified
+```
+
+如果导入的是积水样本，再额外补 `--baseline-image <dry_baseline_png>`，把干燥基线一并纳入回放集。
+
+如果一次拿到多张同类脱敏 ROI 图，建议直接整理成批次文件，然后执行：
+
+```powershell
+python .\scripts\append_field_roi_samples_batch.py `
+  --batch-file .\samples\field-roi\field-roi-batch.example.json
+```
+
+批次文件中的每一项沿用单样本导入字段：`source_image`、`sample_id`、`roi_type`、`expected_state`、`template_sample_id`、`challenge_tags`，以及 `water_leak` 场景下的 `baseline_image`。
+
+批量导入完成后，脚本会额外输出：
+
+- `imported_sample_ids`
+- `new_challenge_tags`
+- `remaining_coverage_gaps`
+
+建议现场把这段输出一起留档，这样能快速判断“这批新样本补到了哪些 challenge tags、还剩哪些缺口”。
 
 ### 3.1 失败时如何回滚
 

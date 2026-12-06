@@ -23,12 +23,43 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 
 BASELINE_STATUS_TEXT = {
-    "captured": "Captured",
-    "missing": "Missing baseline",
-    "file_missing": "Baseline file missing",
-    "disabled": "Disabled",
-    "no_roi": "No ROI",
+    "captured": "已采集",
+    "missing": "待采集基线",
+    "file_missing": "基线文件缺失",
+    "disabled": "已停用",
+    "no_roi": "未配置积水 ROI",
 }
+
+DEFAULT_CHECKLIST_LABELS = {
+    "dry_baseline": "干态基线已采集",
+    "wet_alarm": "湿态样本报警已核验",
+    "dry_recovery": "干态恢复已核验",
+    "baseline_warning": "基线告警已清除",
+}
+
+OVERALL_STATUS_TEXT = {
+    "pass": "通过",
+    "fail": "不通过",
+    "manual_pending": "待人工确认",
+    "report_missing": "缺少报告",
+    "baseline_pending": "待采基线",
+}
+
+CHECKLIST_STATUS_TEXT = {
+    "pass": "通过",
+    "fail": "不通过",
+    "pending": "待确认",
+}
+
+SUMMARY_LABELS = [
+    ("selected_camera_count", "已选摄像头数"),
+    ("total_roi_count", "ROI 总数"),
+    ("captured_roi_count", "已采集 ROI 数"),
+    ("pending_roi_count", "待处理 ROI 数"),
+    ("file_missing_count", "基线文件缺失数"),
+    ("disabled_roi_count", "已停用 ROI 数"),
+    ("no_roi_camera_count", "未配置 ROI 的摄像头数"),
+]
 
 ARTIFACT_FILENAMES = {
     "json": "report.json",
@@ -50,7 +81,17 @@ def _safe_report_name(value: Any) -> str:
     name = _normalize_text(value)
     if name:
         return name
-    return "Water Leak Acceptance Report"
+    return "积水验收报告"
+
+
+def _overall_status_text(status: Any) -> str:
+    normalized = _normalize_text(status)
+    return OVERALL_STATUS_TEXT.get(normalized, normalized)
+
+
+def _checklist_status_text(status: Any) -> str:
+    normalized = _normalize_text(status)
+    return CHECKLIST_STATUS_TEXT.get(normalized, normalized)
 
 
 def _reports_root(output_root: Path) -> Path:
@@ -152,7 +193,9 @@ def normalize_report(report: Dict[str, Any]) -> dict:
         normalized["checklist"].append(
             {
                 "id": _normalize_text(data.get("id")),
-                "label": _normalize_text(data.get("label")) or _normalize_text(data.get("id")),
+                "label": DEFAULT_CHECKLIST_LABELS.get(_normalize_text(data.get("id")))
+                or _normalize_text(data.get("label"))
+                or _normalize_text(data.get("id")),
                 "status": _normalize_text(data.get("status")) or "pending",
                 "note": _normalize_text(data.get("note")),
             }
@@ -187,51 +230,50 @@ def render_markdown_report(report: dict) -> str:
     meta = _normalize_dict(report.get("metadata"))
     summary = _normalize_dict(report.get("summary"))
     lines = [
-        "# Water Leak Acceptance Report",
+        "# 积水验收报告",
         "",
-        f"- Report Name: `{_safe_report_name(meta.get('report_name'))}`",
-        f"- Room Name: `{_normalize_text(meta.get('room_name'))}`",
-        f"- Operator: `{_normalize_text(meta.get('operator'))}`",
-        f"- Reviewer: `{_normalize_text(meta.get('reviewer'))}`",
-        f"- Checked At: `{_normalize_text(report.get('checked_at'))}`",
-        f"- Overall Status: `{_normalize_text(report.get('overall_status'))}`",
+        f"- 报告名称：`{_safe_report_name(meta.get('report_name'))}`",
+        f"- 机房名称：`{_normalize_text(meta.get('room_name'))}`",
+        f"- 操作人：`{_normalize_text(meta.get('operator'))}`",
+        f"- 复核人：`{_normalize_text(meta.get('reviewer'))}`",
+        f"- 检查时间：`{_normalize_text(report.get('checked_at'))}`",
+        f"- 总体状态：`{_overall_status_text(report.get('overall_status'))}`",
         "",
-        "## Summary",
+        "## 汇总",
         "",
-        f"- selected_camera_count: `{int(summary.get('selected_camera_count', 0) or 0)}`",
-        f"- total_roi_count: `{int(summary.get('total_roi_count', 0) or 0)}`",
-        f"- captured_roi_count: `{int(summary.get('captured_roi_count', 0) or 0)}`",
-        f"- pending_roi_count: `{int(summary.get('pending_roi_count', 0) or 0)}`",
-        f"- file_missing_count: `{int(summary.get('file_missing_count', 0) or 0)}`",
-        f"- disabled_roi_count: `{int(summary.get('disabled_roi_count', 0) or 0)}`",
-        f"- no_roi_camera_count: `{int(summary.get('no_roi_camera_count', 0) or 0)}`",
+        *[
+            f"- {label}：`{int(summary.get(key, 0) or 0)}`"
+            for key, label in SUMMARY_LABELS
+        ],
         "",
-        "## Checklist",
+        "## 核查清单",
         "",
     ]
 
     for item in _normalize_list(report.get("checklist")):
         data = _normalize_dict(item)
-        lines.append(f"- `{_normalize_text(data.get('id'))}` [{_normalize_text(data.get('status'))}] {_normalize_text(data.get('label'))}")
+        lines.append(
+            f"- {_normalize_text(data.get('label'))} [{_checklist_status_text(data.get('status'))}]"
+        )
         note = _normalize_text(data.get("note"))
         if note:
-            lines.append(f"  note: {note}")
+            lines.append(f"  备注：{note}")
 
-    lines.extend(["", "## ROI Summary", ""])
+    lines.extend(["", "## ROI 汇总", ""])
     for row in _normalize_list(report.get("rows")):
         data = _normalize_dict(row)
         status_text = _normalize_text(data.get("baseline_status_text")) or BASELINE_STATUS_TEXT.get(_normalize_text(data.get("baseline_status")), "")
         lines.append(f"- {_normalize_text(data.get('camera_name')) or _normalize_text(data.get('camera_id'))} / {_normalize_text(data.get('roi_name')) or '-'} / {status_text}")
         lines.append(
-            "  room: "
+            "  机房："
             f"{_normalize_text(data.get('room')) or '-'} | "
-            f"location: {_normalize_text(data.get('location')) or '-'} | "
-            f"captured_at: {_normalize_text(data.get('baseline_captured_at')) or '-'}"
+            f"位置：{_normalize_text(data.get('location')) or '-'} | "
+            f"基线时间：{_normalize_text(data.get('baseline_captured_at')) or '-'}"
         )
 
     notes = _normalize_text(meta.get("notes"))
     if notes:
-        lines.extend(["", "## Notes", "", notes])
+        lines.extend(["", "## 备注", "", notes])
 
     return "\n".join(lines) + "\n"
 
@@ -252,53 +294,45 @@ def _write_docx_report(report: dict, output_path: Path) -> None:
     meta = _normalize_dict(report.get("metadata"))
     summary = _normalize_dict(report.get("summary"))
 
-    document.add_heading("Water Leak Acceptance Report", level=0)
-    document.add_paragraph(f"Report Name: {_safe_report_name(meta.get('report_name'))}")
-    document.add_paragraph(f"Room Name: {_normalize_text(meta.get('room_name'))}")
-    document.add_paragraph(f"Operator: {_normalize_text(meta.get('operator'))}")
-    document.add_paragraph(f"Reviewer: {_normalize_text(meta.get('reviewer'))}")
-    document.add_paragraph(f"Checked At: {_normalize_text(report.get('checked_at'))}")
-    document.add_paragraph(f"Overall Status: {_normalize_text(report.get('overall_status'))}")
+    document.add_heading("积水验收报告", level=0)
+    document.add_paragraph(f"报告名称：{_safe_report_name(meta.get('report_name'))}")
+    document.add_paragraph(f"机房名称：{_normalize_text(meta.get('room_name'))}")
+    document.add_paragraph(f"操作人：{_normalize_text(meta.get('operator'))}")
+    document.add_paragraph(f"复核人：{_normalize_text(meta.get('reviewer'))}")
+    document.add_paragraph(f"检查时间：{_normalize_text(report.get('checked_at'))}")
+    document.add_paragraph(f"总体状态：{_overall_status_text(report.get('overall_status'))}")
 
-    document.add_heading("Summary", level=1)
+    document.add_heading("汇总", level=1)
     summary_table = document.add_table(rows=1, cols=2)
     summary_table.style = "Table Grid"
-    summary_table.rows[0].cells[0].text = "Metric"
-    summary_table.rows[0].cells[1].text = "Value"
-    for key in (
-        "selected_camera_count",
-        "total_roi_count",
-        "captured_roi_count",
-        "pending_roi_count",
-        "file_missing_count",
-        "disabled_roi_count",
-        "no_roi_camera_count",
-    ):
+    summary_table.rows[0].cells[0].text = "指标"
+    summary_table.rows[0].cells[1].text = "数值"
+    for key, label in SUMMARY_LABELS:
         row = summary_table.add_row().cells
-        row[0].text = key
+        row[0].text = label
         row[1].text = str(summary.get(key, 0) or 0)
 
-    document.add_heading("Checklist", level=1)
+    document.add_heading("核查清单", level=1)
     checklist_table = document.add_table(rows=1, cols=4)
     checklist_table.style = "Table Grid"
     headers = checklist_table.rows[0].cells
-    headers[0].text = "ID"
-    headers[1].text = "Label"
-    headers[2].text = "Status"
-    headers[3].text = "Note"
+    headers[0].text = "编号"
+    headers[1].text = "核查项"
+    headers[2].text = "状态"
+    headers[3].text = "备注"
     for item in _normalize_list(report.get("checklist")):
         data = _normalize_dict(item)
         row = checklist_table.add_row().cells
         row[0].text = _normalize_text(data.get("id"))
         row[1].text = _normalize_text(data.get("label"))
-        row[2].text = _normalize_text(data.get("status"))
+        row[2].text = _checklist_status_text(data.get("status"))
         row[3].text = _normalize_text(data.get("note"))
 
-    document.add_heading("ROI Summary", level=1)
+    document.add_heading("ROI 汇总", level=1)
     roi_table = document.add_table(rows=1, cols=6)
     roi_table.style = "Table Grid"
     roi_headers = roi_table.rows[0].cells
-    for index, label in enumerate(("Camera", "Room", "Location", "ROI", "Status", "Captured At")):
+    for index, label in enumerate(("摄像头", "机房", "位置", "ROI", "状态", "采集时间")):
         roi_headers[index].text = label
     for item in _normalize_list(report.get("rows")):
         data = _normalize_dict(item)
@@ -312,7 +346,7 @@ def _write_docx_report(report: dict, output_path: Path) -> None:
 
     notes = _normalize_text(meta.get("notes"))
     if notes:
-        document.add_heading("Notes", level=1)
+        document.add_heading("备注", level=1)
         document.add_paragraph(notes)
 
     document.save(str(output_path))
@@ -372,45 +406,37 @@ def _write_pdf_report(report: dict, output_path: Path) -> None:
     )
 
     story = [
-        _paragraph("Water Leak Acceptance Report", title_style),
+        _paragraph("积水验收报告", title_style),
         Spacer(1, 4 * mm),
-        _paragraph(f"Report Name: {_safe_report_name(meta.get('report_name'))}", body_style),
-        _paragraph(f"Room Name: {_normalize_text(meta.get('room_name'))}", body_style),
-        _paragraph(f"Operator: {_normalize_text(meta.get('operator'))}", body_style),
-        _paragraph(f"Reviewer: {_normalize_text(meta.get('reviewer'))}", body_style),
-        _paragraph(f"Checked At: {_normalize_text(report.get('checked_at'))}", body_style),
-        _paragraph(f"Overall Status: {_normalize_text(report.get('overall_status'))}", body_style),
+        _paragraph(f"报告名称：{_safe_report_name(meta.get('report_name'))}", body_style),
+        _paragraph(f"机房名称：{_normalize_text(meta.get('room_name'))}", body_style),
+        _paragraph(f"操作人：{_normalize_text(meta.get('operator'))}", body_style),
+        _paragraph(f"复核人：{_normalize_text(meta.get('reviewer'))}", body_style),
+        _paragraph(f"检查时间：{_normalize_text(report.get('checked_at'))}", body_style),
+        _paragraph(f"总体状态：{_overall_status_text(report.get('overall_status'))}", body_style),
         Spacer(1, 4 * mm),
-        _paragraph("Summary", heading_style),
+        _paragraph("汇总", heading_style),
         _table(
-            [["Metric", "Value"]]
-            + [[key, str(summary.get(key, 0) or 0)] for key in (
-                "selected_camera_count",
-                "total_roi_count",
-                "captured_roi_count",
-                "pending_roi_count",
-                "file_missing_count",
-                "disabled_roi_count",
-                "no_roi_camera_count",
-            )],
+            [["指标", "数值"]]
+            + [[label, str(summary.get(key, 0) or 0)] for key, label in SUMMARY_LABELS],
             [65 * mm, 35 * mm],
         ),
         Spacer(1, 4 * mm),
-        _paragraph("Checklist", heading_style),
+        _paragraph("核查清单", heading_style),
         _table(
-            [["ID", "Label", "Status", "Note"]]
+            [["编号", "核查项", "状态", "备注"]]
             + [[
                 _normalize_text(item.get("id")),
                 _normalize_text(item.get("label")),
-                _normalize_text(item.get("status")),
+                _checklist_status_text(item.get("status")),
                 _normalize_text(item.get("note")),
             ] for item in _normalize_list(report.get("checklist"))],
             [34 * mm, 58 * mm, 24 * mm, 54 * mm],
         ),
         Spacer(1, 4 * mm),
-        _paragraph("ROI Summary", heading_style),
+        _paragraph("ROI 汇总", heading_style),
         _table(
-            [["Camera", "Room", "Location", "ROI", "Status", "Captured At"]]
+            [["摄像头", "机房", "位置", "ROI", "状态", "采集时间"]]
             + [[
                 _normalize_text(item.get("camera_name")) or _normalize_text(item.get("camera_id")),
                 _normalize_text(item.get("room")),
@@ -428,7 +454,7 @@ def _write_pdf_report(report: dict, output_path: Path) -> None:
         story.extend(
             [
                 Spacer(1, 4 * mm),
-                _paragraph("Notes", heading_style),
+                _paragraph("备注", heading_style),
                 _paragraph(notes, body_style),
             ]
         )

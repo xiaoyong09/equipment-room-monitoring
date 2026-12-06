@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "template_set": "digital-meter-templates-v1",
+  "templates": [
+    {
+      "id": "auto-digital-meter-v1",
+      "name": "Auto Digital Meter",
+      "meter_type": "digital",
+      "description": "Default field template for digital meters. The runtime tries compatible LCD/LED OCR backends and keeps the accepted backend in diagnostics.",
+      "challenge_tags": [
+        "digital_display",
+        "auto_profile",
+        "field_sample"
+      ],
+      "roi": {
+        "meter_type": "digital",
+        "ocr_enabled": true,
+        "ocr_backend": "auto_profile",
+        "ocr_min_confidence": 0.5,
+        "ocr_digits_only": false,
+        "digital_polarity": "auto",
+        "digital_min_digits": 0,
+        "digital_max_digits": 0,
+        "digital_value_min": null,
+        "digital_value_max": null,
+        "digital_require_decimal_point": false,
+        "digital_forbid_decimal_point": false
+      }
+    },
+    {
+      "id": "red-char-window-3field-v1",
+      "name": "Red Char Window 3-Field",
+      "meter_type": "digital",
+      "description": "Three-field red character window with left status glyph, middle numeric value, and right unit glyph.",
+      "challenge_tags": [
+        "digital_display",
+        "red_led",
+        "multi_field",
+        "status_glyph",
+        "unit_glyph",
+        "char_window"
+      ],
+      "roi": {
+        "meter_type": "digital",
+        "sub_displays": [
+          {
+            "name": "status",
+            "x": 0.00,
+            "y": 0.08,
+            "width": 0.20,
+            "height": 0.80,
+            "ocr_enabled": true,
+            "ocr_backend": "red_led_status_glyph_field_v1",
+            "ocr_min_confidence": 0.25,
+            "ocr_digits_only": false,
+            "field_text_only": true,
+            "digital_polarity": "bright"
+          },
+          {
+            "name": "value",
+            "x": 0.24,
+            "y": 0.12,
+            "width": 0.58,
+            "height": 0.72,
+            "ocr_enabled": true,
+            "ocr_backend": "red_led_char_window_field_v1",
+            "ocr_min_confidence": 0.5,
+            "digital_polarity": "bright",
+            "digital_require_decimal_point": true,
+            "digital_min_digits": 3,
+            "digital_max_digits": 3,
+            "is_primary": true
+          },
+          {
+            "name": "unit",
+            "x": 0.82,
+            "y": 0.10,
+            "width": 0.16,
+            "height": 0.70,
+            "ocr_enabled": true,
+            "ocr_backend": "red_led_unit_glyph_field_v1",
+            "ocr_min_confidence": 0.2,
+            "ocr_digits_only": false,
+            "field_text_only": true,
+            "digital_polarity": "bright"
+          }
+        ]
+      }
+    }
+  ]
+}

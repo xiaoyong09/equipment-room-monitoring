@@ -4,9 +4,12 @@ param(
     [string]$AuthPassword = '',
     [string]$OutputDir = '',
     [string]$PythonExe = '',
+    [string]$RoiReplayManifest = '',
     [string]$WinSWExePath = '',
     [switch]$RunRestoreSmoke,
     [switch]$RunVoiceTest,
+    [switch]$RunFieldE2E,
+    [switch]$SkipRoiReplay,
     [switch]$SkipPreflight,
     [int]$SubprocessTimeoutSeconds = 300,
     [int]$WebSocketTimeoutSeconds = 15,
@@ -19,6 +22,30 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [Console]::OutputEncoding
 $env:PYTHONIOENCODING = 'utf-8'
+
+function Resolve-PreferredPythonExe {
+    param(
+        [string]$ProjectRoot,
+        [string]$RequestedPythonExe = ''
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($RequestedPythonExe)) {
+        return $RequestedPythonExe
+    }
+
+    $candidates = @(
+        (Join-Path $ProjectRoot '.venv\Scripts\python.exe'),
+        (Join-Path $ProjectRoot 'python-runtime\python.exe')
+    )
+
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) {
+            return $candidate
+        }
+    }
+
+    return (Get-Command python).Source
+}
 
 function Add-ReportCheck {
     param(
@@ -82,7 +109,7 @@ function Save-Report {
     $Report | ConvertTo-Json -Depth 12 | Set-Content -Path $JsonPath -Encoding UTF8
     Push-Location $ProjectRoot
     try {
-        & $PythonExe .\scripts\site_acceptance.py --render-only $JsonPath | Out-Null
+        & $PythonExe '.\scripts\site_acceptance.py' '--render-only' $JsonPath | Out-Null
     }
     finally {
         Pop-Location
@@ -211,7 +238,7 @@ function Test-WebSocketPing {
 
         return [pscustomobject]@{
             status = $(if ($success) { 'pass' } else { 'fail' })
-            summary = $(if ($success) { 'WebSocket ping/pong check passed.' } else { 'WebSocket response payload was unexpected.' })
+            summary = $(if ($success) { 'WebSocket ping/pong check passed.' } else { 'WebSocket payload did not match expected pong message.' })
             detail = $message
         }
     }
@@ -239,19 +266,18 @@ $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $projectRoot
 
 if ([string]::IsNullOrWhiteSpace($PythonExe)) {
-    $venvPython = Join-Path $projectRoot '.venv\Scripts\python.exe'
-    if (Test-Path $venvPython) {
-        $PythonExe = $venvPython
-    }
-    else {
-        $PythonExe = (Get-Command python).Source
-    }
+    $PythonExe = Resolve-PreferredPythonExe -ProjectRoot $projectRoot
 }
 
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     $OutputDir = Join-Path $projectRoot ('deploy\output\site-acceptance-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 }
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
+
+if ([string]::IsNullOrWhiteSpace($RoiReplayManifest)) {
+    $RoiReplayManifest = Join-Path $projectRoot 'samples\field-roi\manifest.json'
+}
+$roiReplayOutputDir = Join-Path $projectRoot 'logs\roi-sample-replay'
 
 $configPath = if ($env:MONITOR_CONFIG_PATH) { $env:MONITOR_CONFIG_PATH } else { Join-Path $projectRoot 'config\system.json' }
 $config = $null
@@ -262,11 +288,41 @@ if ([string]::IsNullOrWhiteSpace($AuthUsername) -and $config -and $config.auth_u
     $AuthUsername = [string]$config.auth_username
 }
 
+$roiReplayRefresh = [pscustomobject]@{
+    status = 'skip'
+    summary = 'ROI replay refresh was skipped.'
+    detail = ''
+}
+if ($SkipRoiReplay) {
+    $roiReplayRefresh = [pscustomobject]@{
+        status = 'skip'
+        summary = 'ROI replay refresh skipped by request.'
+        detail = ''
+    }
+}
+elseif (-not (Test-Path $RoiReplayManifest)) {
+    $roiReplayRefresh = [pscustomobject]@{
+        status = 'skip'
+        summary = 'ROI replay manifest not found; skipped ROI replay refresh.'
+        detail = $RoiReplayManifest
+    }
+}
+else {
+    $roiReplayArgs = @('.\scripts\replay_roi_samples.py', '--manifest', $RoiReplayManifest, '--output-dir', $roiReplayOutputDir)
+    $roiReplayRaw = & $PythonExe @roiReplayArgs 2>&1
+    $roiReplayExit = $LASTEXITCODE
+    $roiReplayText = ($roiReplayRaw | Out-String).Trim()
+    $roiReplayRefresh = [pscustomobject]@{
+        status = $(if ($roiReplayExit -eq 0) { 'pass' } else { 'warn' })
+        summary = $(if ($roiReplayExit -eq 0) { 'ROI replay evidence refreshed.' } else { 'ROI replay refresh did not fully succeed.' })
+        detail = $roiReplayText
+    }
+}
+
 $preflightJsonPath = Join-Path $OutputDir 'preflight.json'
 $preflight = $null
 if (-not $SkipPreflight) {
-    $preflightRaw = & $PythonExe .\scripts\preflight_check.py 2>&1
-    $preflightExit = $LASTEXITCODE
+    $preflightRaw = & $PythonExe '.\scripts\preflight_check.py' 2>&1
     $preflightText = ($preflightRaw | Out-String).Trim()
     if ($preflightText) {
         Set-Content -Path $preflightJsonPath -Value $preflightText -Encoding UTF8
@@ -288,6 +344,9 @@ if (-not [string]::IsNullOrWhiteSpace($AuthPassword)) {
 if ($RunVoiceTest) {
     $runnerArgs += '--run-voice-test'
 }
+if ($RunFieldE2E) {
+    $runnerArgs += '--run-field-e2e'
+}
 
 $runnerRaw = & $PythonExe @runnerArgs 2>&1
 $runnerText = ($runnerRaw | Out-String).Trim()
@@ -301,11 +360,13 @@ if (-not (Test-Path $reportJsonPath)) {
 }
 
 $report = Get-Content -Path $reportJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+Add-ReportCheck -Report $report -Id 'visual.roi_replay_refresh' -Category 'visual' -Status $roiReplayRefresh.status -Summary $roiReplayRefresh.summary -Detail $roiReplayRefresh.detail
 
 if (-not $SkipPreflight) {
     $preflightStatus = if ($preflight -and $preflight.ready) { 'pass' } else { 'fail' }
-    $preflightDetail = if ($preflight) { ($preflight | ConvertTo-Json -Depth 8) } else { 'Unable to parse preflight output.' }
-    Add-ReportCheck -Report $report -Id 'system.preflight' -Category 'system' -Status $preflightStatus -Summary $(if ($preflightStatus -eq 'pass') { 'Preflight check passed.' } else { 'Preflight check failed.' }) -Detail $preflightDetail
+    $preflightDetail = if ($preflight) { ($preflight | ConvertTo-Json -Depth 8) } else { 'Could not parse preflight output.' }
+    $preflightSummary = if ($preflightStatus -eq 'pass') { 'Preflight check passed.' } else { 'Preflight check failed.' }
+    Add-ReportCheck -Report $report -Id 'system.preflight' -Category 'system' -Status $preflightStatus -Summary $preflightSummary -Detail $preflightDetail
 }
 
 $cookieHeader = ''
@@ -333,10 +394,11 @@ if (-not [string]::IsNullOrWhiteSpace($WinSWExePath)) {
     }
     catch {
     }
-    Add-ReportCheck -Report $report -Id 'system.winsw' -Category 'system' -Status $winswStatus -Summary $(if ($winswStatus -eq 'pass') { 'WinSW validation passed.' } else { 'WinSW validation failed.' }) -Detail $winswResult.output
+    $winswSummary = if ($winswStatus -eq 'pass') { 'WinSW validation passed.' } else { 'WinSW validation failed.' }
+    Add-ReportCheck -Report $report -Id 'system.winsw' -Category 'system' -Status $winswStatus -Summary $winswSummary -Detail $winswResult.output
 }
 else {
-    Add-ReportCheck -Report $report -Id 'system.winsw' -Category 'system' -Status 'skip' -Summary 'WinSW executable was not provided; skipping WinSW validation.' -Detail ''
+    Add-ReportCheck -Report $report -Id 'system.winsw' -Category 'system' -Status 'skip' -Summary 'WinSW executable not provided; skipped WinSW validation.' -Detail ''
 }
 
 if ($RunRestoreSmoke) {
@@ -350,10 +412,11 @@ if ($RunRestoreSmoke) {
     }
     catch {
     }
-    Add-ReportCheck -Report $report -Id 'system.restore_smoke' -Category 'system' -Status $smokeStatus -Summary $(if ($smokeStatus -eq 'pass') { 'Restore smoke check passed.' } else { 'Restore smoke check failed.' }) -Detail $smokeResult.output
+    $smokeSummary = if ($smokeStatus -eq 'pass') { 'Restored-runtime smoke test passed.' } else { 'Restored-runtime smoke test failed.' }
+    Add-ReportCheck -Report $report -Id 'system.restore_smoke' -Category 'system' -Status $smokeStatus -Summary $smokeSummary -Detail $smokeResult.output
 }
 else {
-    Add-ReportCheck -Report $report -Id 'system.restore_smoke' -Category 'system' -Status 'skip' -Summary 'Restore smoke check was not requested.' -Detail ''
+    Add-ReportCheck -Report $report -Id 'system.restore_smoke' -Category 'system' -Status 'skip' -Summary 'Restore smoke test not requested.' -Detail ''
 }
 
 Update-ReportSummary -Report $report

@@ -177,6 +177,19 @@
 
 如果缺少对应类别，即使模型识别到了，也不会按该类型生成报警。
 
+做火灾/烟雾测试前，还必须确认当前系统已经切换到火烟专项模型。现场拿到模型包后，可在项目根目录执行：
+
+```powershell
+python .\scripts\register_visual_model_package.py `
+  --package-root "D:\models\fire-smoke-water-v3" `
+  --model-name "fire-smoke-water-v3" `
+  --stage production `
+  --activate
+python .\scripts\preflight_check.py
+```
+
+`preflight_check.py` 必须不再出现 `fire_smoke_runtime_ready` 问题后，才能开始火灾/烟雾识别验收。不要把默认 `yolov8n.pt` 当作火烟专项模型使用。
+
 ### 4.4 ROI 确认
 
 如果该路摄像机配置了检测 ROI，测试前必须确认：

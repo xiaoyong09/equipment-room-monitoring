@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,8 +13,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
-VALID_LABELS = {"fire", "smoke", "water", "intrusion"}
-VALID_SPLITS = {"smoke", "validation"}
+VALID_LABELS = {"fire", "smoke", "water", "intrusion", "normal"}
+VALID_SPLITS = {"smoke", "validation", "test"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -26,6 +27,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--split", default="validation", choices=sorted(VALID_SPLITS), help="Evaluation split")
     parser.add_argument("--bbox", default="", help="Optional bbox as x,y,width,height")
     parser.add_argument("--max-side", type=int, default=640, help="Resize longest side to this limit")
+    parser.add_argument("--room-type", default="", help="Canonical room type, e.g. water_pump")
+    parser.add_argument("--camera-id", default="", help="Site-unique camera identifier (no credentials)")
+    parser.add_argument("--group-id", default="", help="Continuous recording or capture-session group; use one split per group")
     return parser
 
 
@@ -59,17 +63,19 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _write_deidentified_copy(source_image: Path, destination: Path, max_side: int) -> None:
+def _write_deidentified_copy(source_image: Path, destination: Path, max_side: int) -> tuple:
     from PIL import Image, ImageFilter
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(source_image) as image:
         converted = image.convert("RGB")
+        original_size = converted.size
         if max_side > 0:
             converted.thumbnail((max_side, max_side))
         # Light blur plus PNG re-encode strips source metadata and reduces site-specific detail.
         converted = converted.filter(ImageFilter.GaussianBlur(radius=0.35))
         converted.save(destination, format="PNG", optimize=True)
+        return original_size, converted.size
 
 
 def append_sample(
@@ -81,20 +87,45 @@ def append_sample(
     split: str,
     bbox: list[int],
     max_side: int,
+    *,
+    room_type: str = "",
+    camera_id: str = "",
+    group_id: str = "",
 ) -> dict:
     manifest = _load_manifest(manifest_path)
     sample_id = str(sample_id or "").strip()
-    if not sample_id:
-        raise ValueError("sample id is required")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}", sample_id):
+        raise ValueError("sample id must use 1-81 letters, digits, dots, underscores or hyphens")
     if label not in VALID_LABELS:
         raise ValueError(f"label must be one of: {', '.join(sorted(VALID_LABELS))}")
     if split not in VALID_SPLITS:
         raise ValueError(f"split must be one of: {', '.join(sorted(VALID_SPLITS))}")
     if not source_image.exists():
         raise FileNotFoundError(f"source image does not exist: {source_image}")
+    if label != "normal" and not bbox:
+        raise ValueError("Positive samples require --bbox; use --label normal for explicit negatives")
+    if label == "normal" and bbox:
+        raise ValueError("Normal negative samples must not contain a bounding box")
+    from PIL import Image
+    with Image.open(source_image) as source:
+        width, height = source.size
+    if bbox and (len(bbox) != 4 or min(bbox[:2]) < 0 or min(bbox[2:]) <= 0 or bbox[0] + bbox[2] > width or bbox[1] + bbox[3] > height):
+        raise ValueError("Source bounding box is outside image")
+    if not image_root.resolve().is_relative_to(manifest_path.parent.resolve()):
+        raise ValueError("Image root must be inside the manifest directory")
+    source_hash = _file_sha256(source_image)
+    group_id = str(group_id or "").strip()
+    if group_id and any(item.get("id") != sample_id and item.get("group_id") == group_id and item.get("split") != split
+                        for item in manifest.get("samples", [])):
+        raise ValueError("Capture group crosses dataset splits")
+    if any(item.get("source_sha256") == source_hash and item.get("id") != sample_id for item in manifest.get("samples", [])):
+        raise ValueError("Duplicate source image already exists in the evaluation manifest")
 
     destination = image_root / f"{sample_id}.png"
-    _write_deidentified_copy(source_image, destination, max_side=max_side)
+    original_size, saved_size = _write_deidentified_copy(source_image, destination, max_side=max_side)
+    if bbox:
+        sx, sy = saved_size[0] / original_size[0], saved_size[1] / original_size[1]
+        bbox = [round(bbox[0] * sx, 4), round(bbox[1] * sy, 4), round(bbox[2] * sx, 4), round(bbox[3] * sy, 4)]
     relative_image = destination.resolve().relative_to(manifest_path.parent.resolve()).as_posix()
 
     samples = [item for item in list(manifest.get("samples") or []) if item.get("id") != sample_id]
@@ -105,9 +136,18 @@ def append_sample(
         "image": relative_image,
         "annotations": [{"label": label, "bbox": bbox}] if bbox else [],
         "source": "field_deidentified",
-        "source_sha256": _file_sha256(source_image),
+        "source_sha256": source_hash,
+        "image_sha256": _file_sha256(destination),
+        "image_size": list(saved_size),
+        "bbox_coordinate_system": "saved_image_xywh",
+        "is_negative": label == "normal",
         "imported_at": datetime.now(UTC).isoformat(),
     }
+    if room_type or camera_id or group_id:
+        from backend.models.camera import normalize_room_type
+
+        sample.update({"room_type": normalize_room_type(room_type),
+                       "camera_id": str(camera_id or "").strip(), "group_id": group_id})
     samples.append(sample)
     manifest["samples"] = samples
     labels = list(manifest.get("labels") or [])
@@ -134,6 +174,9 @@ def main() -> int:
         split=args.split,
         bbox=_parse_bbox(args.bbox),
         max_side=args.max_side,
+        room_type=args.room_type,
+        camera_id=args.camera_id,
+        group_id=args.group_id,
     )
     print(json.dumps(sample, ensure_ascii=False, indent=2))
     return 0
